@@ -211,7 +211,6 @@ dialog.sheet::backdrop { background: rgba(10, 20, 20, .6); }
 .shift-layer .band { position: absolute; mix-blend-mode: multiply; }
 .band.day { background: #fff4b0; }
 .band.night { background: #d6d8dc; }
-.band.off { background: #ffedf1; }
 .shift-badge { display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: 999px; font-size: .9em;
   vertical-align: 2px; line-height: 1.5; }
 .shift-badge.day { background: #ffe066; color: #5c4600; }

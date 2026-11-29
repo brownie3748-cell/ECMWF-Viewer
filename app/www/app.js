@@ -173,7 +173,7 @@ function chartTitle(id) {
 // ------------------------------------------------------------------ 근무 표시 (shift work; owner 2026-11-29)
 // The owner's shift pattern is kept on this device only (localStorage "shift"; the repository and the images are
 // public). 주 = day shift 08-19 KST, 야 = night shift 19 KST to 08 the next day, 휴 / 비 = off (비: the whole day).
-// Meteograms get light bands (yellow / grey / pink) over the plot area the renderer reports (run.geom); map views
+// Meteograms get light bands (yellow / grey; off time stays white) over the plot area the renderer reports (run.geom); map views
 // get a (주) / (야) / (휴) badge next to the valid time.
 const SHIFT_CLASS = { "주": "day", "야": "night", "휴": "off" };
 const SHIFT_DAY = [8, 19];
@@ -228,7 +228,7 @@ function drawShift(layer, img, r, chartId) {
     if (last && last.c === c) last.b = i + 1; else spells.push({ c, a: i, b: i + 1 });
   }
   for (const sp of spells) {
-    if (!sp.c) continue;
+    if (!sp.c || sp.c === "휴") continue;          // off time stays white (owner 2026-11-29)
     for (const [yt, yb] of g.y) {
       const d = document.createElement("div");
       d.className = "band " + SHIFT_CLASS[sp.c];
