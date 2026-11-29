@@ -407,8 +407,16 @@ class AifsEns(unittest.TestCase):
         series = {s: {"t850": {m: -5 + 0.1 * m - 0.01 * s for m in range(51)},
                       "t2m": {m: 3 + 0.1 * m for m in range(51)},
                       "z500": {m: 5500 + m for m in range(51)}} for s in ens.steps(e)}
-        png = ens.plume(e, dt.datetime(2026, 11, 25, 0), series, "Seoul")
+        g = {}
+        png = ens.plume(e, dt.datetime(2026, 11, 25, 0), series, "Seoul", "plume", None, g)
         self.assertEqual(png[:4], b"\x89PNG")
+        # plot area for the app's 근무 표시 bands: 3 panels, x span inside the image, hours of the x axis
+        self.assertEqual(len(g["y"]), 3)
+        self.assertTrue(0 < g["x"][0] < g["x"][1] < 1)
+        self.assertTrue(all(0 < a < b < 1 for a, b in g["y"]))
+        self.assertEqual(g["h"], max(ens.steps(e)))
+        self.assertEqual(site.run_entry({"run": "2026112500", "steps": [0], "wpsh": None,
+                                         "geom": {"plume_seoul": g}})["geom"]["plume_seoul"], g)
         old = {s: {k: v for k, v in x.items() if k != "z500"} for s, x in series.items()}   # stored before z500
         self.assertEqual(ens.plume(e, dt.datetime(2026, 11, 25, 0), old, "Seoul")[:4], b"\x89PNG")
 
