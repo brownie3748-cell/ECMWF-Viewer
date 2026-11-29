@@ -400,6 +400,7 @@ charts = [
   { id = "plume_daejeon", title = "Daejeon Z500 / T850 / T2m plume", domain = "graph" },
   { id = "plume_gangneung", title = "Gangneung Z500 / T850 / T2m plume", domain = "graph" },
   { id = "plume_daegu", title = "Daegu Z500 / T850 / T2m plume", domain = "graph" },
+  { id = "plume_jeonju", title = "Jeonju Z500 / T850 / T2m plume", domain = "graph" },
   { id = "plume_gwangju", title = "Gwangju Z500 / T850 / T2m plume", domain = "graph" },
   { id = "plume_busan", title = "Busan Z500 / T850 / T2m plume", domain = "graph" },
   { id = "plume_jeju", title = "Jeju Z500 / T850 / T2m plume", domain = "graph" },
@@ -408,6 +409,7 @@ charts = [
   { id = "rain_daejeon", title = "Daejeon theta-e 850 / 925, 6 h precipitation plume", domain = "graph" },
   { id = "rain_gangneung", title = "Gangneung theta-e 850 / 925, 6 h precipitation plume", domain = "graph" },
   { id = "rain_daegu", title = "Daegu theta-e 850 / 925, 6 h precipitation plume", domain = "graph" },
+  { id = "rain_jeonju", title = "Jeonju theta-e 850 / 925, 6 h precipitation plume", domain = "graph" },
   { id = "rain_gwangju", title = "Gwangju theta-e 850 / 925, 6 h precipitation plume", domain = "graph" },
   { id = "rain_busan", title = "Busan theta-e 850 / 925, 6 h precipitation plume", domain = "graph" },
   { id = "rain_jeju", title = "Jeju theta-e 850 / 925, 6 h precipitation plume", domain = "graph" },
@@ -506,8 +508,8 @@ credit = "Adapted from 'ECMWF AIFS Single Forecast Data' by ECMWF, CC BY 4.0 (ht
 id = "aifsens"
 label = "AIFS-ENS"
 # Owner 2026-11-25: every member's 850 hPa and 2 m temperature as a graph (plume). One image per point and run.
-charts = ["plume_seoul", "plume_cheongju", "plume_daejeon", "plume_gangneung", "plume_daegu", "plume_gwangju", "plume_busan", "plume_jeju",
-          "rain_seoul", "rain_cheongju", "rain_daejeon", "rain_gangneung", "rain_daegu", "rain_gwangju", "rain_busan", "rain_jeju"]   # 강수 graphs (owner 2026-11-27)
+charts = ["plume_seoul", "plume_cheongju", "plume_daejeon", "plume_gangneung", "plume_daegu", "plume_jeonju", "plume_gwangju", "plume_busan", "plume_jeju",
+          "rain_seoul", "rain_cheongju", "rain_daejeon", "rain_gangneung", "rain_daegu", "rain_jeonju", "rain_gwangju", "rain_busan", "rain_jeju"]   # 강수 graphs (owner 2026-11-27)
 [models.override.data]
 source = "ens"
 model = "aifs-ens"
@@ -522,6 +524,7 @@ points = [
   { id = "daejeon", name = "Daejeon", lat = 36.37, lon = 127.37, stn = 133 },
   { id = "gangneung", name = "Gangneung", lat = 37.75, lon = 128.89, stn = 105 },
   { id = "daegu", name = "Daegu", lat = 35.88, lon = 128.62, stn = 143 },
+  { id = "jeonju", name = "Jeonju", lat = 35.82, lon = 127.15, stn = 146 },     # owner 2026-11-29
   { id = "gwangju", name = "Gwangju", lat = 35.17, lon = 126.89, stn = 156 },
   { id = "busan", name = "Busan", lat = 35.1, lon = 129.03, stn = 159 },
   { id = "jeju", name = "Jeju", lat = 33.51, lon = 126.53, stn = 184 },
@@ -546,8 +549,8 @@ credit = "Adapted from 'ECMWF AIFS Ensemble Forecast Data' by ECMWF, CC BY 4.0 (
 id = "ifsens"
 label = "ECMWF ENS"
 # Owner 2026-11-25: the same plume from the ECMWF (IFS) ensemble. Same chart ids as AIFS-ENS, so a switch keeps the city.
-charts = ["plume_seoul", "plume_cheongju", "plume_daejeon", "plume_gangneung", "plume_daegu", "plume_gwangju", "plume_busan", "plume_jeju",
-          "rain_seoul", "rain_cheongju", "rain_daejeon", "rain_gangneung", "rain_daegu", "rain_gwangju", "rain_busan", "rain_jeju"]   # 강수 graphs (owner 2026-11-27)
+charts = ["plume_seoul", "plume_cheongju", "plume_daejeon", "plume_gangneung", "plume_daegu", "plume_jeonju", "plume_gwangju", "plume_busan", "plume_jeju",
+          "rain_seoul", "rain_cheongju", "rain_daejeon", "rain_gangneung", "rain_daegu", "rain_jeonju", "rain_gwangju", "rain_busan", "rain_jeju"]   # 강수 graphs (owner 2026-11-27)
 [models.override.data]
 source = "ens"
 model = "ifs"
@@ -565,6 +568,7 @@ points = [
   { id = "daejeon", name = "Daejeon", lat = 36.37, lon = 127.37, stn = 133 },
   { id = "gangneung", name = "Gangneung", lat = 37.75, lon = 128.89, stn = 105 },
   { id = "daegu", name = "Daegu", lat = 35.88, lon = 128.62, stn = 143 },
+  { id = "jeonju", name = "Jeonju", lat = 35.82, lon = 127.15, stn = 146 },     # owner 2026-11-29
   { id = "gwangju", name = "Gwangju", lat = 35.17, lon = 126.89, stn = 156 },
   { id = "busan", name = "Busan", lat = 35.1, lon = 129.03, stn = 159 },
   { id = "jeju", name = "Jeju", lat = 33.51, lon = 126.53, stn = 184 },

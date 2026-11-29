@@ -21,8 +21,8 @@ const CHIPS = [
   ["gz700", "700"], ["rh700", "700 습도"], ["ept700", "700 상당온위"],
   ["gz300", "300"], ["gz200", "200"],
   // Ensemble meteograms (lower model row): only these chips show while an ensemble model is open.
-  ["plume_seoul", "서울"], ["plume_cheongju", "청주"], ["plume_daejeon", "대전"], ["plume_gangneung", "강릉"], ["plume_daegu", "대구"], ["plume_gwangju", "광주"], ["plume_busan", "부산"], ["plume_jeju", "제주"],
-  ["rain_seoul", "서울"], ["rain_cheongju", "청주"], ["rain_daejeon", "대전"], ["rain_gangneung", "강릉"], ["rain_daegu", "대구"], ["rain_gwangju", "광주"], ["rain_busan", "부산"], ["rain_jeju", "제주"],
+  ["plume_seoul", "서울"], ["plume_cheongju", "청주"], ["plume_daejeon", "대전"], ["plume_gangneung", "강릉"], ["plume_daegu", "대구"], ["plume_jeonju", "전주"], ["plume_gwangju", "광주"], ["plume_busan", "부산"], ["plume_jeju", "제주"],
+  ["rain_seoul", "서울"], ["rain_cheongju", "청주"], ["rain_daejeon", "대전"], ["rain_gangneung", "강릉"], ["rain_daegu", "대구"], ["rain_jeonju", "전주"], ["rain_gwangju", "광주"], ["rain_busan", "부산"], ["rain_jeju", "제주"],
 ];
 // 강수 비교 (owner 2026-11-28): accumulation window chips of the radar / model / forecast comparison.
 const CMP_CHIPS = [["cmp1", "1시간"], ["cmp3", "3시간"]];
@@ -174,8 +174,8 @@ function chartTitle(id) {
 // The owner's shift pattern is kept on this device only (localStorage "shift"; the repository and the images are
 // public). 주 = day shift 08-19 KST, 야 = night shift 19 KST to 08 the next day, 휴 / 비 = off (비: the whole day).
 // Meteograms get light bands (yellow / grey; off time stays white) over the plot area the renderer reports (run.geom); map views
-// get a (주) / (야) / (휴) badge next to the valid time.
-const SHIFT_CLASS = { "주": "day", "야": "night", "휴": "off" };
+// get a (주) / (야) / (휴) / (비) badge next to the valid time.
+const SHIFT_CLASS = { "주": "day", "야": "night", "휴": "off", "비": "off" };
 const SHIFT_DAY = [8, 19];
 function shiftCfg() {
   try {
@@ -192,16 +192,21 @@ function shiftCode(c, day) {               // the pattern letter of a KST day; n
   const p = [...c.pattern];
   return p[(((day - ymdDay(c.start)) % p.length) + p.length) % p.length];
 }
-function shiftAt(d) {                      // "주" | "야" | "휴" | null for the hour starting at d
+function shiftAt(d) {                      // "주" | "야" | "휴" | "비" | null for the hour starting at d
   const c = shiftCfg();
   if (!c) return null;
   const day = kstDay(d), h = addH(d, 9).getUTCHours();
-  if (h < SHIFT_DAY[0] && shiftCode(c, day - 1) === "야") return "야";
+  const prev = shiftCode(c, day - 1);
+  if (h < SHIFT_DAY[0] && prev === "야") return "야";
   const today = shiftCode(c, day);
   if (!today) return null;
   if (today === "주" && h >= SHIFT_DAY[0] && h < SHIFT_DAY[1]) return "주";
   if (today === "야" && h >= SHIFT_DAY[1]) return "야";
-  return "휴";
+  if (today === "휴" || today === "비") return today;
+  // a work day's off hours: before the shift they continue the day before (비 -> 비, owner 2026-11-29: off "by
+  // 12/4 18 KST" after 12/1-3 비), after it they are 휴
+  const before = today === "주" ? h < SHIFT_DAY[0] : h < SHIFT_DAY[1];
+  return before && prev === "비" ? "비" : "휴";
 }
 function shiftBadge(d) {
   const c = shiftAt(d);
@@ -228,7 +233,7 @@ function drawShift(layer, img, r, chartId) {
     if (last && last.c === c) last.b = i + 1; else spells.push({ c, a: i, b: i + 1 });
   }
   for (const sp of spells) {
-    if (!sp.c || sp.c === "휴") continue;          // off time stays white (owner 2026-11-29)
+    if (!sp.c || SHIFT_CLASS[sp.c] === "off") continue;         // off time stays white (owner 2026-11-29)
     for (const [yt, yb] of g.y) {
       const d = document.createElement("div");
       d.className = "band " + SHIFT_CLASS[sp.c];
