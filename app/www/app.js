@@ -73,7 +73,8 @@ const state = {
   wpsh: localStorage.getItem("wpsh") !== "0",
   timer: null,
   cmp: { frames: [], idx: 0, timer: null },
-  views: {},          // main tab -> {model, run, valid, chart} of its last view
+  views: {},
+  cmpRun: {},         // 강수 비교 source -> run last shown          // main tab -> {model, run, valid, chart} of its last view
 };
 
 // ------------------------------------------------------------------ theme
@@ -566,7 +567,8 @@ function selectModel(id, keepRun, keepValid, findValid) {
       if (stepsFor(mod.runs[i], state.chart).length) { state.runIdx = i; break; }
     }
   }
-  if (findValid && keepValid) {
+  // a kept run that has the exact valid time wins (강수 비교: the run picked before, owner 2026-11-29)
+  if (findValid && keepValid && !(keepRun && mod.runs[state.runIdx].run === keepRun && hasValid(mod.runs[state.runIdx], keepValid))) {
     for (let i = mod.runs.length - 1; i >= 0; i--) {
       if (hasValid(mod.runs[i], keepValid)) { state.runIdx = i; break; }
     }
@@ -665,7 +667,8 @@ function buildModels() {
       if (isEns(mod)) selectModel(mod.id, null, null, false);     // meteograms: newest run
       else if (mod.kind === "dfs") selectModel(mod.id, null, isEns(M()) ? null : currentValid(), false);
       // 강수 비교: the same valid hour in the newest run of the new source that has it
-      else if (mod.kind === "cmp") selectModel(mod.id, null, kindOf(M()) === "cmp" ? currentValid() : null, true);
+      // 강수 비교: the run last picked for this source if it has the valid hour, else the newest that has it
+      else if (mod.kind === "cmp") selectModel(mod.id, state.cmpRun[mod.id] || null, kindOf(M()) === "cmp" ? currentValid() : null, true);
       // from another map model: keep the run and valid time; from a graph or 예보: the newest run (owner 2026-11-27:
       // AIFS-ENS 18Z -> AIFS stayed on 18Z although 00Z was there)
       else if (kindOf(M()) === "map") selectModel(mod.id, run() ? run().run : null, currentValid(), true);
@@ -976,6 +979,7 @@ function render() {
 
   const valid = addH(parseRun(r.run), state.step);
   const runMode = cmpRunMode();               // 강수 비교 models: the play bar moves through the runs
+  if (runMode) state.cmpRun[M().id] = r.run;  // remembered per source while 레이더 / others are open
   const frames = runMode ? cmpFrames(valid) : null;
   const pos = runMode ? frames.indexOf(state.runIdx) : i;
   const n = runMode ? frames.length : steps.length;
