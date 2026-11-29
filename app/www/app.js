@@ -74,7 +74,8 @@ const state = {
   timer: null,
   cmp: { frames: [], idx: 0, timer: null },
   views: {},
-  cmpRun: {},         // 강수 비교 source -> run last shown          // main tab -> {model, run, valid, chart} of its last view
+  cmpRun: {},         // 강수 비교 source -> run last shown
+  cmpChart: {},       // 강수 비교 source -> 누적 window (cmp1 / cmp3) last shown          // main tab -> {model, run, valid, chart} of its last view
 };
 
 // ------------------------------------------------------------------ theme
@@ -668,7 +669,12 @@ function buildModels() {
       else if (mod.kind === "dfs") selectModel(mod.id, null, isEns(M()) ? null : currentValid(), false);
       // 강수 비교: the same valid hour in the newest run of the new source that has it
       // 강수 비교: the run last picked for this source if it has the valid hour, else the newest that has it
-      else if (mod.kind === "cmp") selectModel(mod.id, state.cmpRun[mod.id] || null, kindOf(M()) === "cmp" ? currentValid() : null, true);
+      else if (mod.kind === "cmp") {
+        const w = state.cmpChart[mod.id];             // its 누적 window last shown (KIM 1h -> IFS 3h -> KIM 1h)
+        const v = kindOf(M()) === "cmp" ? currentValid() : null;
+        if (w && chartIn(mod, w)) state.chart = w;
+        selectModel(mod.id, state.cmpRun[mod.id] || null, v, true);
+      }
       // from another map model: keep the run and valid time; from a graph or 예보: the newest run (owner 2026-11-27:
       // AIFS-ENS 18Z -> AIFS stayed on 18Z although 00Z was there)
       else if (kindOf(M()) === "map") selectModel(mod.id, run() ? run().run : null, currentValid(), true);
@@ -980,6 +986,7 @@ function render() {
   const valid = addH(parseRun(r.run), state.step);
   const runMode = cmpRunMode();               // 강수 비교 models: the play bar moves through the runs
   if (runMode) state.cmpRun[M().id] = r.run;  // remembered per source while 레이더 / others are open
+  if (M().kind === "cmp") state.cmpChart[M().id] = state.chart;   // and its 누적 window (owner 2026-11-30)
   const frames = runMode ? cmpFrames(valid) : null;
   const pos = runMode ? frames.indexOf(state.runIdx) : i;
   const n = runMode ? frames.length : steps.length;
