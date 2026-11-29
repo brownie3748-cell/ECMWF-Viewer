@@ -116,6 +116,12 @@ function runLabel(s) {
   return `${fmtKst(d)} 발표 (${String(d.getUTCHours()).padStart(2, "0")}UTC 런)`;
 }
 
+// 차트 tab: 예보 elements <-> map charts (owner 2026-11-30: switching keeps the valid time and the nearest element).
+// 예보-only elements go to the surface chart that shows the same thing best (강수 -> 지상 강수, 습도 -> 지상 기온).
+const DFS_TO_MAP = { dfs_tmp: "t2m", dfs_pty: "msl", dfs_sky: "msl", dfs_pcp: "msl", dfs_pop: "msl", dfs_sno: "snow",
+                     dfs_reh: "t2m", dfs_wsd: "msl" };
+const MAP_TO_DFS = { t2m: "dfs_tmp", a_t2m: "dfs_tmp", msl: "dfs_pcp", snow: "dfs_sno" };
+
 // ------------------------------------------------------------------ manifest helpers
 const M = () => state.m.models.find((x) => x.id === state.model) || state.m.models[0];
 const chartIn = (mod, id) => mod.charts.find((c) => c.id === id && !c.overlay_of);
@@ -666,7 +672,13 @@ function buildModels() {
       if (mod.id === state.model || b.disabled) return;
       stop();
       if (isEns(mod)) selectModel(mod.id, null, null, false);     // meteograms: newest run
-      else if (mod.kind === "dfs") selectModel(mod.id, null, isEns(M()) ? null : currentValid(), false);
+      else if (mod.kind === "dfs") {               // map -> 예보: the nearest element, same valid time
+        if (kindOf(M()) === "map") {
+          const want = MAP_TO_DFS[state.chart] || localStorage.getItem("chart_dfs") || "dfs_pcp";
+          if (chartIn(mod, want)) state.chart = want;
+        }
+        selectModel(mod.id, null, isEns(M()) ? null : currentValid(), false);
+      }
       // 강수 비교: the same valid hour in the newest run of the new source that has it
       // 강수 비교: the run last picked for this source if it has the valid hour, else the newest that has it
       else if (mod.kind === "cmp") {
@@ -678,6 +690,13 @@ function buildModels() {
       // from another map model: keep the run and valid time; from a graph or 예보: the newest run (owner 2026-11-27:
       // AIFS-ENS 18Z -> AIFS stayed on 18Z although 00Z was there)
       else if (kindOf(M()) === "map") selectModel(mod.id, run() ? run().run : null, currentValid(), true);
+      // 예보 -> map (owner 2026-11-30): the matching chart, on the newest run that has the same valid time
+      else if (kindOf(M()) === "dfs") {
+        const want = DFS_TO_MAP[state.chart];
+        const v = currentValid();
+        if (want && chartIn(mod, want)) state.chart = want;
+        selectModel(mod.id, null, v, true);
+      }
       else selectModel(mod.id, null, null, false);
     };
     nav.appendChild(b);
@@ -1206,7 +1225,12 @@ function enableZoom(viewer, layer) {
   viewer.addEventListener("pointercancel", end);
   viewer.addEventListener("pointermove", (e) => {
     if (!pts.has(e.pointerId)) return;
+    const was = pts.get(e.pointerId);
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 1 && s <= 1) {                  // not zoomed: a drag scrolls the page (or the sheet)
+      (viewer.closest("dialog") || document.scrollingElement).scrollBy(0, was.y - e.clientY);
+      return;
+    }
     const cur = snapshot();
     if (!start) return;
     if (pts.size === 1 && s > 1) { x = start.x + (cur.cx - start.cx); y = start.y + (cur.cy - start.cy); apply(); }
