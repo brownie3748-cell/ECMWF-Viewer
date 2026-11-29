@@ -297,7 +297,8 @@ function buildCompareModels(m, idx, now) {
     const mod = m.models.find((x) => x.id === mid);
     if (!mod) continue;
     const runs = mod.runs.filter((r) => r.cmp).map((r) => {
-      const rr = { run: r.run, urls: {}, wpsh: null };
+      const d = parseRun(r.run);
+      const rr = { run: r.run, urls: {}, wpsh: null, short: `${d.getUTCDate()}일 ${String(d.getUTCHours()).padStart(2, "0")}Z` };
       const t0 = parseRun(r.run).getTime();
       for (const [w, steps] of Object.entries(r.cmp)) {
         const u = (rr.urls["cmp" + w] = {});
@@ -314,7 +315,8 @@ function buildCompareModels(m, idx, now) {
   for (const p of ["shrt", "vsrt"]) {
     const runs = Object.entries((idx.forecast || {})[p] || {}).sort().map(([fc, ent]) => {
       const t0 = kstKeyDate(fc.slice(0, 10));
-      const rr = { run: utcKey(t0) + "f" + p, label: issueLabel(p, fc), urls: {}, wpsh: null };
+      const rr = { run: utcKey(t0) + "f" + p, label: issueLabel(p, fc), urls: {}, wpsh: null,
+                   short: `${+fc.slice(6, 8)}일 ${fc.slice(8, 10)}:${fc.slice(10, 12)}` };
       for (const [w, efs] of Object.entries(ent)) {
         const u = (rr.urls["cmp" + w] = {});
         for (const ef of efs) u[Math.round((kstKeyDate(ef) - t0) / 3600e3)] = state.base + `compare/fcst/${p}/${fc}/${w}h_${ef}.${ext}`;
@@ -725,17 +727,35 @@ function overlayUrl(r, step) {
 function buildStepGrid() {
   const grid = $("steps");
   grid.innerHTML = "";
-  $("steps-title").textContent = M().kind === "cmp" ? "시각 (누적 끝)" : "예보 시간";
-  if (cmpRunMode()) {                       // boxes = hours; a box picks the valid hour, the run stays if it has it
+  const runMode = cmpRunMode();
+  grid.classList.toggle("runs", runMode);
+  $("cmp-hours").hidden = $("cmp-hours-title").hidden = !runMode;
+  $("cmp-hours").innerHTML = "";
+  $("steps-title").textContent = runMode ? `런 (${kstParts(currentValid()).h}시까지 누적)`
+    : M().kind === "cmp" ? "시각 (누적 끝)" : "예보 시간";
+  if (runMode) {
+    // owner 2026-11-29: the boxes under the play bar are the runs with this valid hour (old -> new); the smaller
+    // row below picks another hour (the run stays if it has it)
+    const valid = currentValid();
+    cmpFrames(valid).forEach((i) => {
+      const r = M().runs[i];
+      const b = document.createElement("button");
+      b.className = "step";
+      b.dataset.run = String(i);
+      b.textContent = r.short || runShort(r.run);
+      b.title = r.label || runLabel(r.run);
+      b.onclick = () => { stop(); setRun(i, currentValid()); render(); };
+      grid.append(b);
+    });
     (state.cmpHours || []).forEach((ms) => {
-      const valid = new Date(ms);
+      const v = new Date(ms);
       const b = document.createElement("button");
       b.className = "step";
       b.dataset.valid = String(ms);
-      b.textContent = `${kstParts(valid).h}시`;
-      if (!cmpFrames(valid).length) { b.classList.add("na"); b.disabled = true; }
-      b.onclick = () => { if (!b.disabled) { stop(); setRun(cmpRunFor(valid), valid); render(); } };
-      grid.append(b);
+      b.textContent = `${kstParts(v).h}시`;
+      if (!cmpFrames(v).length) { b.classList.add("na"); b.disabled = true; }
+      b.onclick = () => { if (!b.disabled) { stop(); setRun(cmpRunFor(v), v); render(); } };
+      $("cmp-hours").append(b);
     });
     updateStepGrid();
     return;
@@ -760,18 +780,16 @@ function updateStepGrid() {
   const r = run();
   let n = 0, total = 0;
   if (cmpRunMode()) {
-    const cur = currentValid().getTime();
+    const v = currentValid();
     document.querySelectorAll("#steps .step").forEach((b) => {
-      const ms = +b.dataset.valid;
-      b.classList.toggle("cur", ms === cur);
-      if (b.disabled) return;
+      const i = +b.dataset.run, rr = M().runs[i];
+      b.classList.toggle("cur", i === state.runIdx);
       total++;
-      const v = new Date(ms);
-      const rr = M().runs[cmpRunFor(v)];
       const ok = loaded.has(url(rr.run, state.chart, (v - parseRun(rr.run)) / 3600e3));
       b.classList.toggle("ok", ok);
       if (ok) n++;
     });
+    document.querySelectorAll("#cmp-hours .step").forEach((b) => b.classList.toggle("cur", +b.dataset.valid === v.getTime()));
     $("steps-count").textContent = `${n} / ${total}`;
     return;
   }

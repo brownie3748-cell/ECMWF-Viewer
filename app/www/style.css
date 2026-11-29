@@ -199,3 +199,8 @@ dialog.sheet::backdrop { background: rgba(10, 20, 20, .6); }
 .pubtimes b { color: var(--ink); }
 .pubtimes table { width: 100%; border-collapse: collapse; margin: 4px 0; font-variant-numeric: tabular-nums; }
 .pubtimes th, .pubtimes td { text-align: left; padding: 2px 4px; border-bottom: 1px solid var(--line); }
+/* 강수 비교 models: run boxes (wider labels) and the smaller hour row under them */
+.steps.runs { grid-template-columns: repeat(auto-fill, minmax(78px, 1fr)); }
+.cmp-hours-title { margin: 10px 0 5px; font-size: .82rem; font-weight: 700; color: var(--muted); }
+.cmp-hours-title[hidden], .cmp-hours[hidden] { display: none; }
+.cmp-hours .step { padding: 4px 0; font-size: .74rem; }
