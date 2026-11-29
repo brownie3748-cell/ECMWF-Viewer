@@ -264,6 +264,7 @@ function buildCompareModels(m, idx, now) {
   if (!idx || !idx.hours || !idx.hours.length) return [];
   const hours = new Set(idx.hours.map((h) => kstKeyDate(h).getTime()));
   if (cmpNowOk(idx, now)) hours.add(kstKeyDate(now.slot).getTime());
+  state.cmpHours = [...hours].sort((a, b) => a - b);
   const charts = (ws) => ws.map((w) => ({ id: "cmp" + w, title: `${w}시간 누적`, domain: "cmp" }));
   const ext = idx.ext || "png";
   const out = [];
@@ -401,6 +402,24 @@ async function refreshCmpNow() {
   buildModels();
   buildChartPicker();
   selectModel(state.model, r ? r.run : null, onNewest && cmpNowOk(state.cmpIndex, now) ? kstKeyDate(now.slot) : prevValid);
+}
+
+// 강수 비교 model sources (KIM, IFS, 단기, 초단기; owner 2026-11-29): the hour boxes pick the valid hour, the play bar
+// steps through the runs that have it (old -> new), so an old radar hour is compared with the runs made before it.
+const cmpRunMode = () => M().kind === "cmp" && M().id !== "cmp_radar";
+function cmpFrames(valid) {                  // indices of the runs with an image for this valid time, oldest first
+  const out = [];
+  M().runs.forEach((r, i) => { if (stepsFor(r, state.chart).includes((valid - parseRun(r.run)) / 3600e3)) out.push(i); });
+  return out;
+}
+function cmpRunFor(valid) {                  // the run on screen if it has the hour, else the newest that has it
+  const f = cmpFrames(valid);
+  return f.includes(state.runIdx) ? state.runIdx : f[f.length - 1];
+}
+function setRun(i, valid) {
+  state.runIdx = i;
+  $("run").value = String(i);
+  state.step = (valid - parseRun(run().run)) / 3600e3;
 }
 
 // True if run r has an image for exactly this valid time on the current chart.
@@ -706,6 +725,21 @@ function overlayUrl(r, step) {
 function buildStepGrid() {
   const grid = $("steps");
   grid.innerHTML = "";
+  $("steps-title").textContent = M().kind === "cmp" ? "시각 (누적 끝)" : "예보 시간";
+  if (cmpRunMode()) {                       // boxes = hours; a box picks the valid hour, the run stays if it has it
+    (state.cmpHours || []).forEach((ms) => {
+      const valid = new Date(ms);
+      const b = document.createElement("button");
+      b.className = "step";
+      b.dataset.valid = String(ms);
+      b.textContent = `${kstParts(valid).h}시`;
+      if (!cmpFrames(valid).length) { b.classList.add("na"); b.disabled = true; }
+      b.onclick = () => { if (!b.disabled) { stop(); setRun(cmpRunFor(valid), valid); render(); } };
+      grid.append(b);
+    });
+    updateStepGrid();
+    return;
+  }
   const r = run();
   const avail = new Set(stepsFor(r, state.chart));
   gridSteps().forEach((s) => {
@@ -725,6 +759,22 @@ function buildStepGrid() {
 function updateStepGrid() {
   const r = run();
   let n = 0, total = 0;
+  if (cmpRunMode()) {
+    const cur = currentValid().getTime();
+    document.querySelectorAll("#steps .step").forEach((b) => {
+      const ms = +b.dataset.valid;
+      b.classList.toggle("cur", ms === cur);
+      if (b.disabled) return;
+      total++;
+      const v = new Date(ms);
+      const rr = M().runs[cmpRunFor(v)];
+      const ok = loaded.has(url(rr.run, state.chart, (v - parseRun(rr.run)) / 3600e3));
+      b.classList.toggle("ok", ok);
+      if (ok) n++;
+    });
+    $("steps-count").textContent = `${n} / ${total}`;
+    return;
+  }
   document.querySelectorAll("#steps .step").forEach((b) => {
     const s = +b.dataset.step;
     b.classList.toggle("cur", s === state.step);
@@ -741,6 +791,16 @@ function updateStepGrid() {
 function prefetch() {
   const gen = ++pf.gen;
   const r = run();
+  if (cmpRunMode()) {                       // every run of this hour (newest first), then the other hours
+    const v = currentValid();
+    pf.queue = cmpFrames(v).reverse().map((i) => url(M().runs[i].run, state.chart, (v - parseRun(M().runs[i].run)) / 3600e3));
+    for (const ms of state.cmpHours || []) {
+      const w = new Date(ms), i = cmpFrames(w).length ? cmpRunFor(w) : -1;
+      if (i >= 0) pf.queue.push(url(M().runs[i].run, state.chart, (w - parseRun(M().runs[i].run)) / 3600e3));
+    }
+    pump(gen);
+    return;
+  }
   const steps = stepsFor(r, state.chart).slice().sort((a, b) => Math.abs(a - state.step) - Math.abs(b - state.step));
   pf.queue = [];
   steps.forEach((s) => {
@@ -796,13 +856,19 @@ function render() {
   updateModels();
   updateChartPicker();
 
-  const slider = $("slider");
-  slider.max = String(steps.length - 1);
-  slider.value = String(i);
-  $("prev").disabled = i === 0;
-  $("next").disabled = i === steps.length - 1;
-
   const valid = addH(parseRun(r.run), state.step);
+  const runMode = cmpRunMode();               // 강수 비교 models: the play bar moves through the runs
+  const frames = runMode ? cmpFrames(valid) : null;
+  const pos = runMode ? frames.indexOf(state.runIdx) : i;
+  const n = runMode ? frames.length : steps.length;
+  const slider = $("slider");
+  slider.max = String(n - 1);
+  slider.value = String(pos);
+  $("prev").disabled = pos === 0;
+  $("next").disabled = pos === n - 1;
+  $("prev").setAttribute("aria-label", runMode ? "이전 런" : "이전 시각");
+  $("next").setAttribute("aria-label", runMode ? "다음 런" : "다음 시각");
+
   const ens = isEns(M());                     // meteogram: one image per run, no time controls / WPSH
   ["controls", "slider", "steps-card", "toggles"].forEach((id) => { $(id).hidden = ens; });
   if (M().kind === "cmp") $("toggles").hidden = true;      // no WPSH line on the 강수 비교 maps
@@ -814,6 +880,7 @@ function render() {
   $("valid-sub").textContent = ens ? `${fmtUtc(valid)} 런 · ${M().label} ${chartLabel(state.chart)} ${ensGroupLabel(state.chart)} 앙상블`
     : r.srcs ? `${chartLabel(state.chart)} · ${(r.srcs[state.chart] || {})[state.step] || ""}`
     : M().kind === "cmp" && state.step === r.nowStep ? `${nowRange(r.nowTm, +state.chart.slice(3))} ${chartLabel(state.chart)} 누적 · 레이더 최신 (10분마다)`
+    : runMode ? `${chartLabel(state.chart)} 누적 · ${M().label} · ${r.label || runShort(r.run) + " 런"} (+${state.step}h) · 런 ${pos + 1}/${n}`
     : M().kind === "cmp" ? `${fmtUtc(valid)}까지 ${chartLabel(state.chart)} 누적 · ${M().label} · ${r.label || runShort(r.run) + " 런"}`
     : `${fmtUtc(valid)} · +${state.step}h · ${M().label} ${chartLabel(state.chart)}`
       + (r.partial && r.steps.length ? ` · 나오는 중 (+${Math.max(...r.steps)}h / +${r.final_step}h)` : "");
@@ -833,7 +900,8 @@ function render() {
   const baseUrl = url(r.run, state.chart, state.step);
   showImages($("img-base"), $("img-overlay"), baseUrl, overlayUrl(r, state.step), true);
 
-  const key = `${M().id}|${r.run}|${state.chart}|${state.wpsh}|${steps.length}|${r.nowTm || ""}`;   // a live run gains steps
+  const key = runMode ? `${M().id}|runs|${state.chart}|${valid.getTime()}|${(state.cmpHours || []).length}|${M().runs.length}`
+    : `${M().id}|${r.run}|${state.chart}|${state.wpsh}|${steps.length}|${r.nowTm || ""}`;   // a live run gains steps
   if (key !== gridKey) { gridKey = key; buildStepGrid(); prefetch(); } else updateStepGrid();
 }
 
@@ -853,6 +921,13 @@ function showImages(base, overlay, baseUrl, ovUrl, withSpinner) {
 
 // ------------------------------------------------------------------ time controls
 function move(d) {
+  if (cmpRunMode()) {                       // 강수 비교 models: the next / previous run with this valid hour
+    const v = currentValid(), f = cmpFrames(v), k = f.indexOf(state.runIdx) + d;
+    if (k < 0 || k >= f.length) return false;
+    setRun(f[k], v);
+    render();
+    return true;
+  }
   const steps = stepsFor(run(), state.chart);
   const i = steps.indexOf(state.step) + d;
   if (i < 0 || i >= steps.length) return false;
@@ -868,7 +943,9 @@ function togglePlay() {
   if (state.timer) return stop();
   $("play").textContent = "⏸ 정지";
   state.timer = setInterval(() => {
-    if (!move(1)) { state.step = stepsFor(run(), state.chart)[0]; render(); }
+    if (move(1)) return;
+    if (cmpRunMode()) { const v = currentValid(); setRun(cmpFrames(v)[0], v); } else state.step = stepsFor(run(), state.chart)[0];
+    render();
   }, PLAY_MS);
 }
 
@@ -1041,7 +1118,11 @@ function wire() {
   $("prev").onclick = () => { stop(); move(-1); };
   $("next").onclick = () => { stop(); move(1); };
   $("play").onclick = togglePlay;
-  $("slider").oninput = (e) => { stop(); state.step = stepsFor(run(), state.chart)[+e.target.value]; render(); };
+  $("slider").oninput = (e) => {
+    stop();
+    if (cmpRunMode()) { const v = currentValid(); setRun(cmpFrames(v)[+e.target.value], v); } else state.step = stepsFor(run(), state.chart)[+e.target.value];
+    render();
+  };
   $("wpsh").onchange = (e) => { state.wpsh = e.target.checked; localStorage.setItem("wpsh", state.wpsh ? "1" : "0"); render(); };
   $("compare").onclick = openCompare;
   $("cmp-close").onclick = closeCompare;
