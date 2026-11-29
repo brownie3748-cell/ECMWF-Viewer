@@ -40,6 +40,7 @@
       <div class="zoom" id="zoom">
         <img id="img-base" alt="" draggable="false">
         <img id="img-overlay" alt="" draggable="false" hidden>
+        <div class="shift-layer" id="shift-layer" hidden></div>
       </div>
       <div class="loading" id="loading" hidden>불러오는 중…</div>
     </section>
@@ -100,6 +101,20 @@
       <button class="icon-btn" id="info-close" aria-label="닫기">✕</button>
     </div>
     <div class="help">
+      <details id="shift-set">
+        <summary>근무 표시 (교대근무)</summary>
+        <p>앙상블 그래프에 근무 시간대를 옅은 색 띠로 깔고(주간 08~19시 노랑, 야간 19~다음 날 08시 회색, 쉬는 시간은 그대로),
+          일기도의 시각 옆에 (주)·(야)·(휴)를 붙여요. 근무표는 이 기기에만 저장되고 어디로도 보내지 않아요.</p>
+        <label class="field">근무 패턴 (주·야·휴·비, 비 = 하루 종일 쉬는 날)
+          <input id="shift-pattern" type="text" inputmode="text" autocomplete="off" placeholder="예: 주주야야휴휴"></label>
+        <label class="field">패턴 첫 글자의 날짜
+          <input id="shift-start" type="date"></label>
+        <label class="field">이 패턴의 마지막 날 (비워 두면 계속)
+          <input id="shift-end" type="date"></label>
+        <div class="field-btns"><button class="btn primary" id="shift-save">저장</button>
+          <button class="btn" id="shift-off">끄기</button></div>
+        <p class="shift-preview" id="shift-preview"></p>
+      </details>
       <details>
         <summary>이 앱은?</summary>
         <p>ECMWF(유럽중기예보센터) 공개 예보자료로 자동 생성한 예상일기도입니다.
@@ -195,6 +210,7 @@
       <div class="zoom" id="cmp-zoom">
         <img id="cmp-base" alt="" draggable="false">
         <img id="cmp-overlay" alt="" draggable="false" hidden>
+        <div class="shift-layer" id="cmp-shift" hidden></div>
       </div>
       <div class="loading" id="cmp-loading" hidden>이 런 그림 받는 중…</div>
     </div>

@@ -170,6 +170,101 @@ function chartTitle(id) {
   return id;
 }
 
+// ------------------------------------------------------------------ 근무 표시 (shift work; owner 2026-11-29)
+// The owner's shift pattern is kept on this device only (localStorage "shift"; the repository and the images are
+// public). 주 = day shift 08-19 KST, 야 = night shift 19 KST to 08 the next day, 휴 / 비 = off (비: the whole day).
+// Meteograms get light bands (yellow / grey; off time stays white) over the plot area the renderer reports (run.geom); map views
+// get a (주) / (야) / (휴) badge next to the valid time.
+const SHIFT_CLASS = { "주": "day", "야": "night", "휴": "off" };
+const SHIFT_DAY = [8, 19];
+function shiftCfg() {
+  try {
+    const c = JSON.parse(localStorage.getItem("shift") || "null");
+    return c && c.pattern && /^[주야휴비]+$/.test(c.pattern) && /^\d{4}-\d\d-\d\d$/.test(c.start || "") ? c : null;
+  } catch (e) {
+    return null;
+  }
+}
+const ymdDay = (ymd) => Math.round(Date.UTC(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10)) / 864e5);
+const kstDay = (d) => Math.floor(addH(d, 9).getTime() / 864e5);
+function shiftCode(c, day) {               // the pattern letter of a KST day; null past the pattern's last day
+  if (c.end && day > ymdDay(c.end)) return null;
+  const p = [...c.pattern];
+  return p[(((day - ymdDay(c.start)) % p.length) + p.length) % p.length];
+}
+function shiftAt(d) {                      // "주" | "야" | "휴" | null for the hour starting at d
+  const c = shiftCfg();
+  if (!c) return null;
+  const day = kstDay(d), h = addH(d, 9).getUTCHours();
+  if (h < SHIFT_DAY[0] && shiftCode(c, day - 1) === "야") return "야";
+  const today = shiftCode(c, day);
+  if (!today) return null;
+  if (today === "주" && h >= SHIFT_DAY[0] && h < SHIFT_DAY[1]) return "주";
+  if (today === "야" && h >= SHIFT_DAY[1]) return "야";
+  return "휴";
+}
+function shiftBadge(d) {
+  const c = shiftAt(d);
+  if (!c) return null;
+  const b = document.createElement("span");
+  b.className = "shift-badge " + SHIFT_CLASS[c];
+  b.textContent = `(${c})`;
+  return b;
+}
+// Bands over a meteogram: layer sits on the image's box (object-fit: contain), one band per shift spell and panel.
+function drawShift(layer, img, r, chartId) {
+  layer.innerHTML = "";
+  const g = r && r.geom && r.geom[chartId];
+  if (!g || !shiftCfg() || !img.naturalWidth || !img.clientWidth) { layer.hidden = true; return; }
+  const W = img.clientWidth, H = img.clientHeight;
+  const k = Math.min(W / img.naturalWidth, H / img.naturalHeight);
+  const w = img.naturalWidth * k, h = img.naturalHeight * k;
+  Object.assign(layer.style, { left: `${(W - w) / 2}px`, top: `${(H - h) / 2}px`, width: `${w}px`, height: `${h}px` });
+  const t0 = parseRun(r.run), [x0, x1] = g.x, span = g.h;
+  const spells = [];
+  for (let i = 0; i < span; i++) {
+    const c = shiftAt(addH(t0, i));
+    const last = spells[spells.length - 1];
+    if (last && last.c === c) last.b = i + 1; else spells.push({ c, a: i, b: i + 1 });
+  }
+  for (const sp of spells) {
+    if (!sp.c || sp.c === "휴") continue;          // off time stays white (owner 2026-11-29)
+    for (const [yt, yb] of g.y) {
+      const d = document.createElement("div");
+      d.className = "band " + SHIFT_CLASS[sp.c];
+      Object.assign(d.style, { left: `${(x0 + (x1 - x0) * sp.a / span) * 100}%`, width: `${(x1 - x0) * (sp.b - sp.a) / span * 100}%`,
+                               top: `${yt * 100}%`, height: `${(yb - yt) * 100}%` });
+      layer.append(d);
+    }
+  }
+  layer.hidden = false;
+}
+function refreshShift() {
+  if (!state.m || !run()) return;
+  if (isEns(M())) drawShift($("shift-layer"), $("img-base"), run(), state.chart);
+  else { $("shift-layer").hidden = true; $("shift-layer").innerHTML = ""; }
+}
+function shiftForm() {                     // info sheet: fill the form and show what today and tomorrow are
+  const c = shiftCfg() || {};
+  $("shift-pattern").value = c.pattern || "";
+  $("shift-start").value = c.start || "";
+  $("shift-end").value = c.end || "";
+  shiftPreview();
+}
+function shiftPreview() {
+  if (!shiftCfg()) { $("shift-preview").textContent = "꺼져 있어요."; return; }
+  const now = new Date(), day = kstDay(now), c = shiftCfg();
+  const lab = (n) => { const d = new Date((day + n) * 864e5); return `${d.getUTCMonth() + 1}/${d.getUTCDate()}(${WEEKDAY[d.getUTCDay()]}) ${shiftCode(c, day + n) || "–"}`; };
+  $("shift-preview").textContent = `확인: ${[0, 1, 2, 3, 4, 5, 6].map(lab).join(" · ")}`;
+}
+function shiftSave() {
+  const pattern = $("shift-pattern").value.replace(/\s/g, ""), start = $("shift-start").value, end = $("shift-end").value;
+  if (!/^[주야휴비]+$/.test(pattern) || !start) { $("shift-preview").textContent = "패턴(주·야·휴·비)과 첫 글자의 날짜를 넣어 주세요."; return; }
+  localStorage.setItem("shift", JSON.stringify({ pattern, start, end: end || null }));
+  shiftPreview();
+  if (state.m) render();
+}
+
 // ------------------------------------------------------------------ loading
 async function loadManifest() {
   setStatus("");
@@ -895,6 +990,8 @@ function render() {
   // meteogram: the end of the forecast ("12/11(금) 3시까지"); older manifests without end_step: the run time
   $("valid-kst").textContent = ens && r.end_step != null ? `${fmtKst(addH(parseRun(r.run), r.end_step))}까지`
     : fmtKst(valid);
+  const badge = ens ? null : shiftBadge(valid);      // 근무 표시: (주) / (야) / (휴) after the valid time
+  if (badge) $("valid-kst").append(badge);
   $("valid-sub").textContent = ens ? `${fmtUtc(valid)} 런 · ${M().label} ${chartLabel(state.chart)} ${ensGroupLabel(state.chart)} 앙상블`
     : r.srcs ? `${chartLabel(state.chart)} · ${(r.srcs[state.chart] || {})[state.step] || ""}`
     : M().kind === "cmp" && state.step === r.nowStep ? `${nowRange(r.nowTm, +state.chart.slice(3))} ${chartLabel(state.chart)} 누적 · 레이더 최신 (10분마다)`
@@ -916,14 +1013,15 @@ function render() {
   }
   $("wpsh-info").textContent = ov ? info : "";
   const baseUrl = url(r.run, state.chart, state.step);
-  showImages($("img-base"), $("img-overlay"), baseUrl, overlayUrl(r, state.step), true);
+  showImages($("img-base"), $("img-overlay"), baseUrl, overlayUrl(r, state.step), true, refreshShift);
+  refreshShift();
 
   const key = runMode ? `${M().id}|runs|${state.chart}|${valid.getTime()}|${(state.cmpHours || []).length}|${M().runs.length}`
     : `${M().id}|${r.run}|${state.chart}|${state.wpsh}|${steps.length}|${r.nowTm || ""}`;   // a live run gains steps
   if (key !== gridKey) { gridKey = key; buildStepGrid(); prefetch(); } else updateStepGrid();
 }
 
-function showImages(base, overlay, baseUrl, ovUrl, withSpinner) {
+function showImages(base, overlay, baseUrl, ovUrl, withSpinner, after) {
   if (withSpinner) $("loading").hidden = loaded.has(baseUrl);
   base.onload = () => {
     loaded.add(baseUrl);
@@ -931,6 +1029,7 @@ function showImages(base, overlay, baseUrl, ovUrl, withSpinner) {
     // zoom charts are nearly square: the viewer follows the image's own shape
     if (base.naturalWidth) base.closest(".viewer").style.aspectRatio = `${base.naturalWidth} / ${base.naturalHeight}`;
     if (withSpinner) { $("loading").hidden = true; updateStepGrid(); }
+    if (after) after();
   };
   base.onerror = () => { if (withSpinner) $("loading").hidden = true; setStatus("이미지를 불러오지 못했어요."); };
   if (base.getAttribute("src") !== baseUrl) base.src = baseUrl; else if (withSpinner) $("loading").hidden = true;
@@ -1000,6 +1099,10 @@ function openCompare() {
   $("cmp-slider").max = String(Math.max(0, frames.length - 1));
   cmpRender();                                     // opens on the newest run; play only when asked
   $("compare-dlg").showModal();
+  requestAnimationFrame(() => {               // 근무 표시: the sheet has its size only now
+    const f = state.cmp.frames[state.cmp.idx];
+    if (f && isEns(M())) drawShift($("cmp-shift"), $("cmp-base"), f.run, state.chart);
+  });
 }
 
 function preloadUrl(u) {
@@ -1022,7 +1125,9 @@ function cmpRender(fromLoad) {
   const newest = idx === frames.length - 1;
   const ov = overlayOf(state.chart);
   const w = ov ? wpshFor(f.run, f.step) : null;
-  showImages($("cmp-base"), $("cmp-overlay"), url(f.run.run, state.chart, f.step), overlayUrl(f.run, f.step), false);
+  const cmpShift = () => { if (isEns(M())) drawShift($("cmp-shift"), $("cmp-base"), f.run, state.chart); else $("cmp-shift").hidden = true; };
+  showImages($("cmp-base"), $("cmp-overlay"), url(f.run.run, state.chart, f.step), overlayUrl(f.run, f.step), false, cmpShift);
+  cmpShift();
   const lbl = $("cmp-label");
   lbl.className = "cmp-label" + (newest ? " newest" : "");
   lbl.innerHTML = "";
@@ -1120,7 +1225,10 @@ function wire() {
   applyTheme();
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
   $("theme").onclick = toggleTheme;
-  $("info").onclick = () => $("info-dlg").showModal();
+  $("info").onclick = () => { shiftForm(); $("info-dlg").showModal(); };
+  $("shift-save").onclick = shiftSave;
+  $("shift-off").onclick = () => { localStorage.removeItem("shift"); shiftForm(); if (state.m) render(); };
+  window.addEventListener("resize", refreshShift);
   $("info-close").onclick = () => $("info-dlg").close();
   $("run").onchange = (e) => {
     stop();

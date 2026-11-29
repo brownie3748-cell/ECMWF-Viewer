@@ -189,7 +189,8 @@ class EnsSource:
         raise RuntimeError(f"AIFS-ENS step {step} failed on every source: {last!r}")
 
 
-def plume(cfg: dict, run: dt.datetime, series: dict, name: str, chart: str = "plume", clim: dict | None = None) -> bytes:
+def plume(cfg: dict, run: dt.datetime, series: dict, name: str, chart: str = "plume", clim: dict | None = None,
+          geom: dict | None = None) -> bytes:
     """Three panels of one chart (CHARTS): every member grey, control blue, mean black, 10-90 % band.
     plume: 500 hPa height, 850 hPa T, 2 m T (series without z500, stored before 2026-11-25: the two temperature
     panels only); rain: 850 / 925 hPa theta-e and 6 h precipitation (series needs t925 / q / tp, see derived)."""
@@ -261,6 +262,12 @@ def plume(cfg: dict, run: dt.datetime, series: dict, name: str, chart: str = "pl
     credit = cfg["style"]["credit"] + ("\n" + cfg["clim"]["credit"] if clim_drawn else "")
     fig.text(0.01, 0.005, credit, fontsize=6.5, color="#555", linespacing=1.3)
     fig.tight_layout(rect=(0, 0.025 if clim_drawn else 0.015, 1, 1))
+    if geom is not None:
+        # where the panels are in the image (fractions, y from the top) and the hours the x axis spans: the app
+        # draws its own time bands over the graph (근무 표시, 2026-11-29) without knowing matplotlib's layout
+        pos = [ax.get_position() for ax in axes]
+        geom.update(x=[round(float(pos[0].x0), 4), round(float(pos[0].x1), 4)], h=int(st[-1]),
+                    y=[[round(float(1 - q.y1), 4), round(float(1 - q.y0), 4)] for q in pos])
     import io
     buf = io.BytesIO()
     fig.savefig(buf, format="png")
@@ -285,7 +292,7 @@ def render_run(cfg: dict, src: EnsSource, run: dt.datetime, site: pathlib.Path, 
     out = cfg["output"]
     nbytes = 0
     want = {c["id"] for c in cfg["site"]["charts"]}
-    charts = []
+    charts, geoms = [], {}
     for pt in cfg["ens"]["points"]:
         ps = derived({s: v[pt["id"]] for s, v in series.items()})
         cl = cfg["ens"].get("clim") or {}                 # clim/points.json, attached by the poll (if built)
@@ -295,8 +302,10 @@ def render_run(cfg: dict, src: EnsSource, run: dt.datetime, site: pathlib.Path, 
             cid = f"{chart}_{pt['id']}"
             if cid not in want:
                 continue
-            data = encode.encode(plume(cfg, run, ps, pt["name"], chart, pc), out["format"], out["png8_colors"],
+            g: dict = {}
+            data = encode.encode(plume(cfg, run, ps, pt["name"], chart, pc, g), out["format"], out["png8_colors"],
                                  out["webp_quality"])
+            geoms[cid] = g
             (rdir / f"{cid}_000.{encode.EXT[out['format']]}").write_bytes(data)
             nbytes += len(data)
             charts.append(cid)
@@ -307,6 +316,6 @@ def render_run(cfg: dict, src: EnsSource, run: dt.datetime, site: pathlib.Path, 
             "sources": sorted(src.order), "images": len(charts), "charts": charts, "bytes": nbytes,
             "ext": encode.EXT[out["format"]], "download_seconds": round(dl, 1), "wall_seconds": round(time.monotonic() - t0, 1),
             "render_seconds_sum": 0.0,
-            "points": {p["id"]: [p["lat"], p["lon"]] for p in cfg["ens"]["points"]}}
+            "points": {p["id"]: [p["lat"], p["lon"]] for p in cfg["ens"]["points"]}, "geom": geoms}
     (rdir / "meta.json").write_text(json.dumps(meta, indent=1))
     return meta

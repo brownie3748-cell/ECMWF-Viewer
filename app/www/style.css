@@ -204,3 +204,20 @@ dialog.sheet::backdrop { background: rgba(10, 20, 20, .6); }
 .cmp-hours-title { margin: 10px 0 5px; font-size: .82rem; font-weight: 700; color: var(--muted); }
 .cmp-hours-title[hidden], .cmp-hours[hidden] { display: none; }
 .cmp-hours .step { padding: 4px 0; font-size: .74rem; }
+/* 근무 표시 (2026-11-29): shift bands over the meteograms (multiply keeps the lines readable) and the (주)/(야)/(휴)
+   badge next to the valid time */
+.shift-layer { position: absolute; pointer-events: none; }
+.shift-layer[hidden] { display: none; }
+.shift-layer .band { position: absolute; mix-blend-mode: multiply; }
+.band.day { background: #fff4b0; }
+.band.night { background: #d6d8dc; }
+.shift-badge { display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: 999px; font-size: .9em;
+  vertical-align: 2px; line-height: 1.5; }
+.shift-badge.day { background: #ffe066; color: #5c4600; }
+.shift-badge.night { background: #8a9099; color: #ffffff; }
+.shift-badge.off { background: #ff9bb0; color: #6b0019; }
+.help .field { display: block; margin: 0 0 10px; font-size: .92rem; }
+.help .field input { display: block; width: 100%; margin-top: 4px; padding: 8px 10px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--card); color: var(--ink); }
+.help .field-btns { display: flex; gap: 8px; margin-bottom: 8px; }
+.shift-preview { color: var(--muted); }
