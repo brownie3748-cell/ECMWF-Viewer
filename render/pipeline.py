@@ -75,7 +75,7 @@ def keep_tp_for_compare(cfg: dict, F, step: int, gdir: pathlib.Path) -> None:
     S = F.crop(b["lat_min"] - 0.5, b["lat_max"] + 0.5, b["lon_min"] - 0.5, b["lon_max"] + 0.5)
     d = gdir / "tp"
     d.mkdir(exist_ok=True)
-    np.savez(d / f"{step}.npz", lat=S.lat, lon=S.lon, tp=S[("tp", 0)])
+    np.savez_compressed(d / f"{step}.npz", lat=S.lat, lon=S.lon, tp=np.asarray(S[("tp", 0)], np.float32))
 
 
 def render_compare(run_s: str, step: int, window: int, now_path: str, prev_path: str, outdir: str) -> dict:
@@ -221,6 +221,9 @@ def render_run(cfg: dict, sources, run: dt.datetime, site: pathlib.Path, work: p
     rdir.mkdir(parents=True)
     gdir = work / "grib" / model / run_s
     gdir.mkdir(parents=True, exist_ok=True)
+    tp_put, tp_get = resume.get("tp_put"), resume.get("tp_get")
+    if done and tp_get:                  # 강수 비교: the resumed steps' precipitation, kept in the store
+        tp_get(gdir / "tp", sorted(done))
     steps = steps if steps is not None else sorted(fetch.published_steps(run.hour, cfg)
                                                    + fetch.hourly_steps(run.hour, cfg))
     t0 = time.monotonic()
@@ -242,6 +245,9 @@ def render_run(cfg: dict, sources, run: dt.datetime, site: pathlib.Path, work: p
                 results.append(r)
                 if on_step:
                     on_step(r, sorted(rdir.glob(f"*_{r['step']:03d}.*")))
+                tp = gdir / "tp" / f"{r['step']}.npz"
+                if tp_put and tp.exists():
+                    tp_put(r["step"], tp)
 
         # A step whose download keeps failing (KMA: 'HTTP 200 # ERROR: CGI ...' for one field, 2026-11-18) is put
         # aside and tried once more at the end; if it still fails, the run is published without it as long as
