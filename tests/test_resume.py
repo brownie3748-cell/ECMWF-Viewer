@@ -84,6 +84,25 @@ def _step(t, step, chart="msl"):
 
 
 class Hook(unittest.TestCase):
+    def test_compare_tp_survives_a_resume(self):
+        """강수 비교 (2026-12-02): a step's precipitation is kept in the store, restored on resume, dropped at the end."""
+        with tempfile.TemporaryDirectory() as t:
+            t = pathlib.Path(t)
+            st = store_mod.LocalStore(CFG, t / "bucket")
+            usage = kim.new_usage()
+            h = _live(st, 10, {}, usage)
+            r, files = _step(t, 3)
+            h.resume()["on_step"](r, files)
+            tp = t / "3.npz"
+            tp.write_bytes(b"tp3")
+            h.resume()["tp_put"](3, tp)
+            h.close(finished=False)
+            again = _live(st, 10, {}, usage)
+            again.resume()["tp_get"](t / "restored", [3])
+            self.assertEqual((t / "restored" / "3.npz").read_bytes(), b"tp3")
+            again.close(finished=True)
+            self.assertIsNone(st.get_bytes("kimr/2026112200/_tp/3.npz"))
+
     def test_steps_and_partial_go_to_the_store(self):
         with tempfile.TemporaryDirectory() as t:
             t = pathlib.Path(t)

@@ -136,6 +136,9 @@ def _resumable(mcfg, st, mid, c) -> bool:
     return bool(st.get_json(f"{mid}/{c:%Y%m%d%H}/{PARTIAL}"))
 
 
+TP_DIR = "_tp/"
+
+
 class LiveRun:
     """A run published step by step (owner 2026-11-27: "like Tropical Tidbits"): each rendered step's images go to
     the store at once (upload threads, so downloads and rendering do not wait), and the run's manifest entry
@@ -169,7 +172,25 @@ class LiveRun:
         self.final_step = max(fetch.published_steps(run.hour, mcfg))
 
     def resume(self) -> dict:
-        return {"done": self.part["done"], "on_step": self.on_step, "deadline": self.deadline}
+        return {"done": self.part["done"], "on_step": self.on_step, "deadline": self.deadline,
+                "tp_put": self.tp_put, "tp_get": self.tp_get}
+
+    # 강수 비교 (2026-12-02): each step's precipitation (tp/<step>.npz) is kept in the store until the run is
+    # finished, so a resumed run can still draw the comparison maps of the steps rendered before the stop.
+    def tp_put(self, step, path):
+        data = path.read_bytes()
+        k = f"{self.prefix}{TP_DIR}{step}.npz"
+        self.futures.append(self.pool.submit(self.st.put_bytes, k, data, "no-cache"))
+
+    def tp_get(self, d, steps):
+        d.mkdir(parents=True, exist_ok=True)
+        n = 0
+        for s in steps:
+            raw = self.st.get_bytes(f"{self.prefix}{TP_DIR}{s}.npz")
+            if raw:
+                (d / f"{s}.npz").write_bytes(raw)
+                n += 1
+        log.info("%s: %d stored precipitation steps restored for 강수 비교", self.prefix, n)
 
     def _upload(self, result, files):
         for p in files:
@@ -255,6 +276,13 @@ class LiveRun:
                 log.warning("%s: could not record the steps rendered so far (%s)", self.prefix, e)
         if errors:
             raise errors[0]
+        if finished:                                    # the comparison maps are drawn: drop the kept steps
+            try:
+                keys = [f"{self.prefix}{TP_DIR}{st}.npz" for st in self.done]    # deleting a missing key is fine
+                if keys:
+                    self.st.delete_keys(keys, self.sizes)
+            except Exception as e:  # noqa: BLE001
+                log.warning("%s: could not delete %s (%s)", self.prefix, TP_DIR, e)
 
 
 def _complete_runs(mcfg, st, mid, src, cycles, stored: dict, keep: int, notes: list) -> list[dt.datetime]:
