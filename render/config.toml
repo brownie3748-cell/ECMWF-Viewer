@@ -434,6 +434,7 @@ charts = ["msl", "snow", "t2m", "gz925", "mfc925", "ept925", "gz850", "mfc850", 
 [models.override.data]
 resolution = "0p1"
 grid_deg = 0.1
+run_hours = [0, 12]               # 06/18Z off: R2 Class A budget, ~-2.5k writes/day estimated (owner 2026-12-06)
 [[models.override.data.groups]]
 levtype = "pl"
 levelist = [1000]
