@@ -71,6 +71,27 @@ jobs:
             python -c "import json; m=json.load(open('/tmp/index.json')); print('Runs per model:', {x['id']: len(x['runs']) for x in m['models']})" || true
           } >> "$GITHUB_STEP_SUMMARY"
 
+  tcomp:
+    # Hourly obs for the 앙상블 meteograms: tcomp.yml's own cron started once in its first 8 hours (measured
+    # 2026-12-07), so this job (publish runs every 10 min) starts it when no tcomp run began in the last 50 min.
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: write
+    steps:
+      - name: Dispatch tcomp.yml if due
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last=$(gh api "repos/${{ github.repository }}/actions/workflows/tcomp.yml/runs?per_page=1" --jq '.workflow_runs[0].created_at // ""')
+          age=$(( $(date -u +%s) - $(date -u -d "${last:-1970-01-01T00:00:00Z}" +%s) ))
+          echo "last tcomp run: ${last:-none} (${age} s ago)"
+          if [ "$age" -ge 3000 ]; then
+            gh api -X POST "repos/${{ github.repository }}/actions/workflows/tcomp.yml/dispatches" -f ref=main
+            echo "dispatched"
+          fi
+
   keepalive:
     # Scheduled workflows are disabled after 60 days without repository activity.
     # Re-enabling through the API is meant to reset that timer (UNVERIFIED, see docs/STAGE1.md).
@@ -83,6 +104,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for wf in publish.yml kim.yml forecast.yml; do
+          for wf in publish.yml kim.yml forecast.yml tcomp.yml; do
             gh api -X PUT "repos/${{ github.repository }}/actions/workflows/$wf/enable"
           done
