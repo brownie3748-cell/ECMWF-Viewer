@@ -115,7 +115,7 @@ class Config(unittest.TestCase):
         self.assertNotIn("wpsh500", ids)                         # regional domain does not reach 180E
         self.assertEqual(kim.run_cost(r, 29)[0], 783)              # 27 fields: + RH2, SNOW (owner 2026-11-23)
         g = config.for_model(CFG, "kimg")
-        self.assertEqual(kim.run_cost(g, 41)[0], 1230)
+        self.assertEqual(kim.run_cost(g, 41)[0], 1271)         # 30 fields + the 2 m T meteogram cut (2026-12-07)
         # one day of 00/12Z KIM regional (3-hourly, 29 steps) stays inside the guard
         calls = 2 * kim.run_cost(r, 29)[0]
         nbytes = 2 * kim.run_cost(r, 29, 56)[1]              # with the hourly surface steps
@@ -162,3 +162,36 @@ class UsageDay(unittest.TestCase):
             u["calls"] = 5
             kim.save_usage(st, u)
             self.assertEqual(kim.load_usage(st)["calls"], 5)
+
+
+class Graphs(unittest.TestCase):
+    """KIM meteograms (그래프 tab, 2026-12-07): city values per step, then one deterministic graph per city."""
+
+    def test_points_and_graphs(self):
+        import pathlib
+        import tempfile
+        import datetime as dt
+        import numpy as np
+        from render import ens, grib
+        cfg = config.for_model(CFG, "kimr")
+        lat, lon = np.arange(30.0, 42.0, 0.5), np.arange(120.0, 135.0, 0.5)
+        results = []
+        for s in range(0, 49, 3):
+            F = grib.Fields(lat, lon)
+            F.data[("2t", 0)] = np.full((lat.size, lon.size), 280.15 + s / 10, np.float32)
+            F.data[("t", 850)] = np.full((lat.size, lon.size), 270.0, np.float32)
+            F.data[("gh", 500)] = np.full((lat.size, lon.size), 5600.0, np.float32)
+            F.data[("q", 850)] = F.data[("q", 925)] = np.full((lat.size, lon.size), 0.004, np.float32)
+            F.data[("t", 925)] = np.full((lat.size, lon.size), 275.0, np.float32)
+            F.data[("tp", 0)] = np.full((lat.size, lon.size), s / 3000, np.float32)       # m, 1 mm per 3 h
+            results.append({"step": s, "pts": ens.point_values(F, ens.graph_points(cfg))})
+        seoul = results[1]["pts"]["seoul"]
+        self.assertAlmostEqual(seoul["t2m"], 7.3, places=3)
+        self.assertAlmostEqual(seoul["tp"], 1.0, places=3)
+        with tempfile.TemporaryDirectory() as t:
+            gr = ens.render_graphs(cfg, dt.datetime(2026, 12, 7, 0), results, pathlib.Path(t), None)
+            self.assertIn("plume_seoul", gr["graphs"])
+            self.assertIn("rain_seoul", gr["graphs"])
+            g = gr["graph_geom"]["plume_seoul"]
+            self.assertEqual(g["keys"], ["z500", "t850", "t2m"])
+            self.assertTrue(any(pathlib.Path(t).glob("plume_seoul_000.*")))

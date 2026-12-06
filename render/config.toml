@@ -621,8 +621,14 @@ param = ["gh", "t", "u", "v", "r"]
 levtype = "pl"
 levelist = [500, 300, 200]
 param = ["gh", "t", "u", "v"]
+[models.override.graph]
+enabled = true                            # 그래프 tab: deterministic meteograms of the ENS cities (owner 2026-12-07)
 [models.override.kma]
 group = "KIMG"
+# 2 m T only for the meteograms (KIMG maps have no 2 m T): a Korea-sized cut per main step, about 1/40 of a map
+# field (estimated), stored as 2t_pts so the map charts never see a partial field
+point_params = ["2t"]
+point_box = [124, 32, 131, 39]
 box = [101, 22, 151, 53]                  # lon1, lat1, lon2, lat2: the Lambert map's lat/lon box + 3 deg
 wide_box_gh500 = [100, 5, 180, 50]        # gh500 also covers the WPSH search box (120-180E)
 probe_box = [126, 37, 127, 38]            # completeness probe: a tiny MSLP cut of the last step
@@ -632,7 +638,7 @@ assume_complete_after_h = 12              # older runs are complete: no probe re
 parallel = 2                              # 4 parallel requests got 504 Gateway Time-out (CI); M8 serial requests were fine
 est_bytes_per_field = 800_000             # measured 1.56 MB for 100-180E x 10-55N; the map box is about 0.43 of it
 grid = { lat_min = 5.0416667, lat_max = 53.0416667, lon_min = 100.0, lon_max = 180.0, step = 0.0833333 }
-vars = { gh = "hgt", t = "T", u = "u", v = "v", q = "q", r = "rh", msl = "psl", sp = "ps", tp = "prec_acc" }
+vars = { gh = "hgt", t = "T", u = "u", v = "v", q = "q", r = "rh", msl = "psl", sp = "ps", tp = "prec_acc", "2t" = "t2m" }
 [models.override.domains.default]
 barb_every = 24
 vector_every = 9
@@ -691,6 +697,8 @@ colors = ["#3a9be6", "#1f6fd6", "#66dd4a", "#3cc23c", "#1f9a1f", "#0b6e12", "#f5
 [models.override.site]
 max_missing_steps = 4                     # a few steps the hub keeps refusing do not throw away a 90-minute run
 retention_runs = 4                        # 2 days: the daily KMA quota fits about 2 KIM regional runs, so no long backfill
+[models.override.graph]
+enabled = true                            # 그래프 tab: deterministic meteograms of the ENS cities (owner 2026-12-07)
 [models.override.kma]
 group = "KIMR"
 # Owner 2026-11-24: Korea map only (the wide KIM charts and the separate zoom button are gone), so only a lon/lat

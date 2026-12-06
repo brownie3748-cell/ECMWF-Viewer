@@ -350,6 +350,10 @@ def cmd_poll(args, cfg):
             if clim is None:
                 clim = st.get_json(cfg["clim"]["key"]) or {}
             mcfg["ens"]["clim"] = clim
+        if (mcfg.get("graph") or {}).get("enabled"):       # KIM meteograms: the same climate lines
+            if clim is None:
+                clim = st.get_json(cfg["clim"]["key"]) or {}
+            mcfg["graph"]["clim"] = clim
         src = sources_mod.make_sources(mcfg)
         if kim.is_kma(mcfg):
             src.usage = kma_usage

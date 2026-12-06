@@ -221,6 +221,8 @@ class KimSource:
 
     def _field(self, run, step, key: tuple[str, int], box) -> np.ndarray:
         name, level = key
+        if name.endswith("_pts"):                   # meteogram-only field on a small box (point_box)
+            name, box = name[:-4], self.k["point_box"]
         var = self.k["vars"][name]
         data = "U" if level == 0 else "P"
         if name == "gh" and level == 500 and self.k.get("wide_box_gh500"):
@@ -296,6 +298,14 @@ class KimSource:
             with cf.ThreadPoolExecutor(self.k.get("parallel", 4)) as ex:
                 for key, a in zip(keys, ex.map(lambda k: self._field(run, step, k, box), keys)):
                     data[key] = a
+            if not fetch.is_hourly_only(step, self.cfg):
+                for pkey in [(n + "_pts", 0) for n in self.k.get("point_params", [])]:
+                    try:                            # optional: a failure never costs the map step
+                        data[pkey] = self._field(run, step, pkey, None)
+                    except QuotaError:
+                        raise
+                    except Exception as e:  # noqa: BLE001
+                        log.warning("%s %s +%d %s: %s", self.k["group"], f"{run:%Y%m%d%H}", step, pkey[0], str(e)[:120])
             for key in self.ACCUM:
                 if key in data:
                     data[key] = data[key] / 1000.0          # kg m-2 (mm) -> m, the IFS unit used downstream
@@ -361,6 +371,7 @@ def run_cost(cfg: dict, steps: int, hourly_steps: int = 0) -> tuple[int, float]:
     for g in cfg["data"]["groups"]:
         n += len(g["param"]) * len(g.get("levelist") or [0])
     h = cfg["data"].get("hourly") or {}
+    n += len(cfg["kma"].get("point_params", []))          # small meteogram cuts, counted as whole fields (upper bound)
     calls = steps * n + hourly_steps * (len(h.get("params", [])) + len(h.get("pl", [])))
     return calls, calls * cfg["kma"]["est_bytes_per_field"]
 

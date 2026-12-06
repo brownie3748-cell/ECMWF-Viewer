@@ -56,6 +56,81 @@ def _tp_mm(v, units: str = "m"):
     raise RuntimeError(f"tp in unexpected units {units!r}")
 
 
+# Deterministic graphs (KIM, owner 2026-12-07): point values of the ENS meteogram cities from the model's own
+# fields, drawn with plume() as one line per panel. Series keys and units as in the ENS series.
+POINT_KEYS = {("gh", 500): ("z500", 0.0, 1.0), ("t", 850): ("t850", -273.15, 1.0), ("2t", 0): ("t2m", -273.15, 1.0),
+              ("2t_pts", 0): ("t2m", -273.15, 1.0), ("t", 925): ("t925", 0.0, 1.0), ("q", 850): ("q850", 0.0, 1.0),
+              ("q", 925): ("q925", 0.0, 1.0), ("tp", 0): ("tp", 0.0, 1000.0)}
+
+
+def graph_points(cfg: dict) -> list[dict]:
+    """The ENS meteogram cities (tcomp.cities_from's ens.points), from any model's config."""
+    m = next(x for x in cfg["models"] if x["id"] == cfg["tcomp"]["cities_from"])
+    return m["override"]["ens"]["points"]
+
+
+def graph_cfg(cfg: dict) -> dict:
+    """cfg with the meteogram settings (titles, reference lines) of the ENS model the cities come from."""
+    m = next(x for x in cfg["models"] if x["id"] == cfg["tcomp"]["cities_from"])
+    return dict(cfg, ens=dict(m["override"]["ens"]))
+
+
+def _at(lat: np.ndarray, lon: np.ndarray, a: np.ndarray, plat: float, plon: float) -> float | None:
+    """Bilinear value at a point of a regular lat/lon grid (either lat order); None outside or NaN."""
+    if lat[0] > lat[-1]:
+        lat, a = lat[::-1], a[::-1]
+    plon = plon % 360 if lon.max() > 180 else plon
+    i, j = np.searchsorted(lat, plat) - 1, np.searchsorted(lon, plon) - 1
+    if i < 0 or j < 0 or i + 1 >= lat.size or j + 1 >= lon.size:
+        return None
+    fy, fx = (plat - lat[i]) / (lat[i + 1] - lat[i]), (plon - lon[j]) / (lon[j + 1] - lon[j])
+    v = ((1 - fy) * ((1 - fx) * a[i, j] + fx * a[i, j + 1]) + fy * ((1 - fx) * a[i + 1, j] + fx * a[i + 1, j + 1]))
+    return None if not np.isfinite(v) else round(float(v), 5)
+
+
+def point_values(F, points: list[dict]) -> dict:
+    """{city: {series key: value}} of one step's fields (render worker)."""
+    out = {}
+    for p in points:
+        row = {}
+        for key, (name, add, mul) in POINT_KEYS.items():
+            if key in F.data:
+                v = _at(F.lat, F.lon, np.asarray(F[key], np.float64), p["lat"], p["lon"])
+                if v is not None:
+                    row[name] = round(v * mul + add, 4)
+        out[p["id"]] = row
+    return out
+
+
+def render_graphs(cfg: dict, run: dt.datetime, results: list[dict], rdir: pathlib.Path, clim: dict | None) -> dict:
+    """Deterministic meteograms of a map model's run from its steps' point values (result["pts"]): writes
+    <chart>_<city>_000.<ext> into rdir; returns {"graphs": [ids], "graph_geom": {id: geom}, "bytes": n}."""
+    g_cfg = graph_cfg(cfg)
+    out = cfg["output"]
+    ext = encode.EXT[out["format"]]
+    pts = [r for r in results if r.get("pts")]
+    graphs, geoms, nbytes = [], {}, 0
+    for p in graph_points(cfg):
+        series = {r["step"]: {k: {0: v} for k, v in r["pts"].get(p["id"], {}).items()} for r in pts}
+        if not series:
+            continue
+        ps = derived(series)
+        pc = {k: v for k in ("era5", "kma") if (v := (clim or {}).get(k, {}).get("points", {}).get(p["id"]))} or None
+        for chart in CHARTS:
+            cid = f"{chart}_{p['id']}"
+            g: dict = {}
+            try:
+                png = plume(g_cfg, run, ps, p["name"], chart, pc, g)
+            except ValueError:                         # no field for any panel of this chart
+                continue
+            data = encode.encode(png, out["format"], out["png8_colors"], out["webp_quality"])
+            (rdir / f"{cid}_000.{ext}").write_bytes(data)
+            graphs.append(cid)
+            geoms[cid] = g
+            nbytes += len(data)
+    return {"graphs": graphs, "graph_geom": geoms, "bytes": nbytes}
+
+
 def derived(series: dict) -> dict:
     """series + te850 / te925 (K, Bolton) and pr6 (mm in the 6 h ending at the step, only at steps that are a
     multiple of 6 h with the step 6 h earlier present; small negative packing noise clipped to 0)."""
@@ -213,13 +288,16 @@ def plume(cfg: dict, run: dt.datetime, series: dict, name: str, chart: str = "pl
         members = sorted({m for s in ks for m in series[s][key]})
         a = np.array([[series[s][key].get(m, np.nan) for s in ks] for m in members])
         pf = a[[i for i, m in enumerate(members) if m != 0]]
-        for row in pf:
-            ax.plot(x, row, color="#9a9a9a", lw=0.5, alpha=0.6)
-        ax.fill_between(x, np.nanpercentile(pf, 10, axis=0), np.nanpercentile(pf, 90, axis=0),
-                        color="#7fb3e6", alpha=0.35, lw=0, label="10-90 %")
-        if 0 in members:
-            ax.plot(x, a[members.index(0)], color="#1f5fbf", lw=1.4, label="control")
-        ax.plot(x, np.nanmean(pf, axis=0), color="k", lw=2.0, label="mean")
+        if members == [0]:                            # deterministic model (KIM graphs, 2026-12-07): one line
+            ax.plot(x, a[0], color="k", lw=2.0, label="forecast")
+        else:
+            for row in pf:
+                ax.plot(x, row, color="#9a9a9a", lw=0.5, alpha=0.6)
+            ax.fill_between(x, np.nanpercentile(pf, 10, axis=0), np.nanpercentile(pf, 90, axis=0),
+                            color="#7fb3e6", alpha=0.35, lw=0, label="10-90 %")
+            if 0 in members:
+                ax.plot(x, a[members.index(0)], color="#1f5fbf", lw=1.4, label="control")
+            ax.plot(x, np.nanmean(pf, axis=0), color="k", lw=2.0, label="mean")
         if clim and key in ("z500", "t850"):              # ERA5 1990-2019 at the valid times
             cv = clim_mod.era5_at(clim, key, [run + dt.timedelta(hours=s) for s in ks])
             if cv:
@@ -257,7 +335,9 @@ def plume(cfg: dict, run: dt.datetime, series: dict, name: str, chart: str = "pl
     mem = {m for s in st for m in series[s].get(panels[0][0], {})}
     n = len(mem - {0})
     ctl = " + control" if 0 in mem else ""
-    fig.suptitle(f"{e[title_key].format(name=name)}   {n} members{ctl}\n"
+    head = (e[title_key].format(name=name).replace(", all members", "") + "   deterministic" if mem == {0}
+            else f"{e[title_key].format(name=name)}   {n} members{ctl}")
+    fig.suptitle(f"{head}\n"
                  f"{cfg['style']['model_label']}   run {run:%Y-%m-%d %H}UTC ({run + kst:%m-%d %H}KST)", fontsize=11)
     credit = cfg["style"]["credit"] + ("\n" + cfg["clim"]["credit"] if clim_drawn else "")
     fig.text(0.01, 0.005, credit, fontsize=6.5, color="#555", linespacing=1.3)
