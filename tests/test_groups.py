@@ -58,6 +58,12 @@ class SharedManifest(unittest.TestCase):
 
 
 class Counters(unittest.TestCase):
+    def test_billing_period(self):
+        from render.store import billing_period
+        self.assertEqual(billing_period(dt.datetime(2026, 12, 14, 23), 15), "2026-11-15")
+        self.assertEqual(billing_period(dt.datetime(2026, 12, 15), 15), "2026-12-15")
+        self.assertEqual(billing_period(dt.datetime(2027, 1, 2), 15), "2026-12-15")
+
     def test_own_counter_and_shared_limit(self):
         with tempfile.TemporaryDirectory() as t:
             st = store_mod.LocalStore(CFG, pathlib.Path(t))
@@ -67,7 +73,8 @@ class Counters(unittest.TestCase):
             k = store_mod.LocalStore(CFG, pathlib.Path(t))
             self.assertEqual(use_own_counter(k, "kim"), 120)
             self.assertEqual(k.month, f"kim-{m}")
-            self.assertEqual(k.scfg["max_class_a_per_month"], CFG["storage"]["max_class_a_per_month"] - 120)
+            seed = CFG["storage"].get("class_a_seed", {}).get(m, 0)        # Cloudflare's count before our files
+            self.assertEqual(k.scfg["max_class_a_per_month"], CFG["storage"]["max_class_a_per_month"] - seed - 120)
             k.ops["class_a"] += 5
             k.save_ops()
             self.assertEqual(st.get_json(f"_ops/kim-{m}.json")["class_a"], 6)   # + the counter write itself

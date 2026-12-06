@@ -24,6 +24,14 @@ OPS_PREFIX = "_ops/"
 INVENTORY_KEY = "_ops/inventory.json"
 
 
+def billing_period(now: dt.datetime, day: int) -> str:
+    """First day (YYYY-MM-DD) of the R2 billing period that contains now; periods start on `day` of each month
+    (Cloudflare dashboard, measured 2026-12-07: "November 15 - December 15")."""
+    if now.day < day:
+        now = now.replace(day=1) - dt.timedelta(days=1)
+    return f"{now:%Y-%m}-{day:02d}"
+
+
 class StorageCapError(RuntimeError):
     """Raised when an upload would exceed the storage cap or the monthly request budget."""
 
@@ -36,8 +44,11 @@ class _Base:
     def __init__(self, cfg: dict):
         self.scfg = cfg["storage"]
         self.ops = {"class_a": 0, "class_b": 0}
-        self.month = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m")
+        self.month = billing_period(dt.datetime.now(dt.timezone.utc), self.scfg.get("billing_day", 1))
         self._month_ops = None
+        seed = self.scfg.get("class_a_seed", {}).get(self.month, 0)
+        if seed:                                   # counted by Cloudflare before our counter files for this period
+            self.scfg = dict(self.scfg, max_class_a_per_month=self.scfg["max_class_a_per_month"] - seed)
 
     # ------------------------------------------------------------ backend primitives
     def _get(self, key: str) -> bytes | None: raise NotImplementedError
@@ -47,7 +58,8 @@ class _Base:
 
     # ------------------------------------------------------------ request budget
     def month_ops(self) -> dict:
-        """Operations counted this calendar month (stored in _ops/YYYY-MM.json) plus this process."""
+        """Operations counted this billing period (stored in _ops/YYYY-MM-DD.json, the period's first day) plus
+        this process."""
         if self._month_ops is None:
             raw = self._get(f"{OPS_PREFIX}{self.month}.json")
             self._month_ops = json.loads(raw) if raw else {"class_a": 0, "class_b": 0}
