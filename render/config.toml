@@ -851,6 +851,6 @@ max_lead_h = 6                     # +0..+5 h measured; +6 h is "no data" (the p
 [dfs.shrt]
 cgi = "nph-dfs_shrt_ana_5d"
 extra = "&interval=1"
-issue_hours_kst = [2, 5, 8, 11, 14, 17, 20, 23]
+issue_hours_kst = [5, 17]          # main issuances only (owner 2026-12-06): others change little; ~-3.7k R2 writes/day estimated
 min_age_min = 30                   # issued about HH:10
 max_lead_h = 120                   # 08 KST issuance: data to +88 h (end of D+3), measured; stop at the first "no data"
