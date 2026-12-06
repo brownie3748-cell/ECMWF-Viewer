@@ -48,7 +48,7 @@ def process_order(cfg) -> list[str]:
 
 GROUPS = ("all", "ecmwf", "kim")
 # Each group's request counter in _ops/ (store.month): the jobs never write the same counter file.
-COUNTERS = {"all": "", "ecmwf": "", "kim": "kim-", "dfs": "dfs-", "clim": "clim-", "radar": "radar-"}
+COUNTERS = {"all": "", "ecmwf": "", "kim": "kim-", "dfs": "dfs-", "clim": "clim-", "radar": "radar-", "tcomp": "tcomp-"}
 
 
 def group_models(cfg, group: str) -> list[str]:
@@ -380,6 +380,7 @@ def cmd_poll(args, cfg):
         return
 
     sizes = st.list_sizes()
+    st.save_inventory(sizes)
     error = None
     # 1) prune: drop runs from the manifest first, then delete their objects
     removed = []
@@ -576,6 +577,19 @@ def cmd_radar_now(args, cfg):
         _summary("\n".join(lines))
 
 
+def cmd_tcomp(args, cfg):
+    """기온 비교: ASOS hourly obs (tcomp/obs.json) and the ENS 2 m T graphs of new runs (tcomp/index.json)."""
+    from . import tcomp
+    st = store_mod.open_store(cfg, args.store)
+    use_own_counter(st, "tcomp")
+    lines = ["## 기온 비교 (ENS 2 m T vs ASOS)", ""]
+    try:
+        lines += tcomp.run(cfg, st)
+    finally:
+        st.save_ops()
+        _summary("\n".join(lines))
+
+
 def cmd_clim(args, cfg):
     """Build clim/points.json (ERA5 climatology + KMA normals at the ENS points) and upload it to the store."""
     from . import clim as clim_mod
@@ -633,13 +647,15 @@ def main(argv=None):
     p.add_argument("--store", default="r2", help="r2 (credentials from env) or local:<dir>")
     p = sub.add_parser("radar-now", help="강수 비교: the newest 1 h / 3 h radar accumulation (compare/now.json)")
     p.add_argument("--store", default="r2", help="r2 (credentials from env) or local:<dir>")
+    p = sub.add_parser("tcomp", help="기온 비교: ASOS obs + ENS 2 m T graphs (tcomp/)")
+    p.add_argument("--store", default="r2", help="r2 (credentials from env) or local:<dir>")
     p = sub.add_parser("clim", help="climate lines for the ENS graphs (ERA5 climatology + KMA normals), once")
     p.add_argument("--store", default="r2", help="r2 (credentials from env) or local:<dir>")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     cfg = config.load(args.config)
     {"poll": cmd_poll, "render-run": cmd_render_run, "latest": cmd_latest, "dfs": cmd_dfs, "compare": cmd_compare,
-     "radar-now": cmd_radar_now, "clim": cmd_clim}[args.cmd](args, cfg)
+     "radar-now": cmd_radar_now, "tcomp": cmd_tcomp, "clim": cmd_clim}[args.cmd](args, cfg)
 
 
 if __name__ == "__main__":

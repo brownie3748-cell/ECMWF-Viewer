@@ -1,0 +1,46 @@
+name: tcomp
+
+# 기온 비교 (owner 2026-12-06): hourly, the KMA ASOS 2 m T of the meteogram cities (tcomp/obs.json; the app draws
+# it over the graphs) and the ENS 2 m T graphs of runs not drawn yet (tcomp/). Main only.
+on:
+  schedule:
+    - cron: "14 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tcomp
+  cancel-in-progress: false
+
+env:
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  tcomp:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements.lock
+      - name: Cache Natural Earth coastlines (cartopy)
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/cartopy
+          key: cartopy-naturalearth-v2
+      - name: Install
+        run: pip install -r requirements.lock
+      - name: ASOS obs and ENS 2 m T graphs, tcomp/
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          KMA_APIHUB_KEY: ${{ secrets.KMA_APIHUB_KEY }}
+        run: python -m render tcomp --store r2

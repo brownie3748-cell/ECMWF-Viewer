@@ -221,3 +221,10 @@ dialog.sheet::backdrop { background: rgba(10, 20, 20, .6); }
   border: 1px solid var(--line); background: var(--card); color: var(--ink); }
 .help .field-btns { display: flex; gap: 8px; margin-bottom: 8px; }
 .shift-preview { color: var(--muted); }
+/* 기온 비교: observed 2 m T drawn over the graph */
+.obs-layer { position: absolute; pointer-events: none; overflow: visible; }
+.obs-layer[hidden] { display: none; }
+.obs-layer .obs-line { fill: none; stroke: #d0006f; stroke-width: 1.0; }
+.obs-layer circle { fill: #d0006f; }
+.obs-layer .obs-end { stroke: #555; stroke-width: 1; stroke-dasharray: 4 3; }
+.main-tabs button { font-size: .9rem; }

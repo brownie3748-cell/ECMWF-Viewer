@@ -51,6 +51,8 @@ class Sources:
 
     def run_complete(self, run: dt.datetime) -> str | None:
         """Return the first source on which the run's final step is published, else None."""
+        if run.hour not in self.cfg["data"].get("run_hours", [0, 6, 12, 18]):
+            return None                                  # run hour switched off for this model (config)
         step = self.final_step(run)
         for src in self.order:
             try:

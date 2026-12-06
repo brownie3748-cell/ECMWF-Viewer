@@ -10,6 +10,7 @@ from unittest import mock
 from render import config, dfs, store
 
 CFG = config.load(None)
+CFG["dfs"]["shrt"]["issue_hours_kst"] = [2, 5, 8, 11, 14, 17, 20, 23]   # tests use every 3-hourly issuance
 
 
 def _png(tag: str) -> bytes:
