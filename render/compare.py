@@ -209,8 +209,10 @@ def run(cfg: dict, st, now: dt.datetime | None = None) -> list[str]:
     radar = {w: dict(man.get("radar", {}).get(str(w), {})) for w in c["windows"]}
     hours = wanted_hours(cfg, now)
     keep = {f"{h:%Y%m%d%H}" for h in hours}
-    sizes = st.list_sizes()
-    used = sum(sizes.values())
+    inv = st.inventory_bytes()                   # list only compare/ (Class A budget); the rest from the inventory
+    top = c["prefix"].rstrip("/")
+    sizes = st.list_sizes(c["prefix"]) if inv else st.list_sizes()
+    used = sum(sizes.values()) + (sum(v for k, v in inv.items() if k != top) if inv else 0)
     session = requests.Session()
     lines, new, t0 = [], 0, time.monotonic()
     for w in (c["windows"] if c.get("radar_enabled", False) else []):

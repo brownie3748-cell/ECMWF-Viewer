@@ -129,37 +129,39 @@ def graph(cfg: dict, model_label: str, run: dt.datetime, name: str, steps: list[
     a = a[:, sel]
     pf = a[[i for i, m in enumerate(members) if str(m) != "0"]] if len(members) > 1 else a
     fig, ax = plt.subplots(figsize=(10.56, 4.6), dpi=100)
-    ax.fill_between(x, np.nanmin(pf, axis=0), np.nanmax(pf, axis=0), color="#c7dcf2", lw=0,
-                    label=f"Forecast member range ({len(pf)} members)")
-    ax.plot(x, np.nanmean(pf, axis=0), color="#2f6fbf", lw=2.0, marker="o", ms=3.5, label="Forecast ensemble mean")
+    for row in pf:                                   # same look as the 앙상블 plume (ens.plume, t2m panel)
+        ax.plot(x, row, color="#9a9a9a", lw=0.5, alpha=0.6)
+    ax.fill_between(x, np.nanpercentile(pf, 10, axis=0), np.nanpercentile(pf, 90, axis=0),
+                    color="#7fb3e6", alpha=0.35, lw=0, label="10-90 %")
     if "0" in [str(m) for m in members]:
-        ax.plot(x, a[[str(m) for m in members].index("0")], color="#1f3f7f", lw=0.9, ls="--", label="Control")
+        ax.plot(x, a[[str(m) for m in members].index("0")], color="#1f5fbf", lw=1.4, label="control")
+    ax.plot(x, np.nanmean(pf, axis=0), color="k", lw=2.0, label="mean")
+    ccol = cfg.get("clim", {}).get("color", "#ff5a1f")
     t0, t1 = x[0], run + KST + dt.timedelta(hours=span)
     kv = clim_mod.kma_at(clim_pt, [t0.replace(hour=0) + dt.timedelta(days=i) for i in range((t1 - t0).days + 2)])
     if kv:
         mx, mn, tmst = kv
         days = [t0.replace(hour=0) + dt.timedelta(days=i) for i in range(len(mx))]
         xs = [d + dt.timedelta(days=k) for d in days for k in (0, 1)]
-        ax.plot(xs, [v for v in mx for _ in (0, 1)], color="#e0703a", lw=1.0, ls=":",
-                label=f"KMA normal max/min ({tmst - 30}-{tmst - 1})")
-        ax.plot(xs, [v for v in mn for _ in (0, 1)], color="#e0703a", lw=1.0, ls=":")
+        ax.plot(xs, [v for v in mx for _ in (0, 1)], color=ccol, lw=1.3, label=f"clim max/min (KMA {tmst - 30}-{tmst - 1})")
+        ax.plot(xs, [v for v in mn for _ in (0, 1)], color=ccol, lw=1.3)
     ov = [v for h, v in obs.items() if t0 <= dt.datetime.strptime(h, "%Y%m%d%H") <= t1]
     lo = min(np.nanmin(pf), min(ov, default=np.inf))
     hi = max(np.nanmax(pf), max(ov, default=-np.inf))
     pad = max(1.5, (hi - lo) * 0.08)
     ax.set_ylim(np.floor(lo - pad), np.ceil(hi + pad))
     if ax.get_ylim()[0] < 0 < ax.get_ylim()[1]:
-        ax.axhline(0, color="#e00000", lw=0.8, ls="--", alpha=0.6)
+        ax.axhline(0, color="#e00000", lw=0.9, ls="--", alpha=0.6)
     ax.set_xlim(t0, t1)
     ax.xaxis.set_major_locator(mdates.DayLocator())
     ax.xaxis.set_major_formatter(mdates.DateFormatter("%m/%d"))
     ax.set_ylabel("2 m temperature (C)")
-    ax.set_xlabel("KST (00 KST ticks)")
+    ax.set_xlabel("valid time (KST, 00 KST ticks)")
     ax.grid(alpha=0.3)
     h, lab = ax.get_legend_handles_labels()
-    h.append(Line2D([], [], color="k", lw=1.4, marker="o", ms=3.5))
-    lab.append(f"Observed, {name} (hourly, ASOS)")
-    ax.legend(h, lab, loc="upper right", fontsize=7.5, ncol=3)
+    h.append(Line2D([], [], color="#d0006f", lw=1.0, marker="o", ms=3))
+    lab.append("obs (ASOS, hourly)")
+    ax.legend(h, lab, loc="upper right", fontsize=8, ncol=5)
     ax.set_title(f"{name} 2 m temperature: {model_label} forecast (run {run:%d %b %H} UTC) vs observed",
                  fontsize=11, loc="left", fontweight="bold")
     fig.text(0.01, 0.01, c["credit"], fontsize=6.5, color="#555")

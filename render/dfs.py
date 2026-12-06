@@ -242,7 +242,7 @@ def run(cfg: dict, st, now: dt.datetime | None = None, force: bool = False) -> l
             drop = have[:-d["keep_issuances"]]
             del have[:-d["keep_issuances"]]
             if drop:
-                sizes = st.list_sizes()
+                sizes = st.list_sizes(d["prefix"])      # only dfs/ (Class A budget)
                 for h in drop:
                     st.delete_prefix(f"{d['prefix']}{product}/{h['fc']}/", sizes)
             save()

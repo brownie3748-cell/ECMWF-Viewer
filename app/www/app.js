@@ -529,7 +529,7 @@ function drawObs() {
   pts.forEach(([x, y], i) => {
     if (i % 3) return;                      // a dot every 3 h, as in the owner's example
     const c = document.createElementNS(ns, "circle");
-    c.setAttribute("cx", x); c.setAttribute("cy", y); c.setAttribute("r", 2.6);
+    c.setAttribute("cx", x); c.setAttribute("cy", y); c.setAttribute("r", 2);
     gEl.append(c);
   });
   const [ex] = pts[pts.length - 1];         // where the observations end

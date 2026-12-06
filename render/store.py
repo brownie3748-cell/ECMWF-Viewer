@@ -14,10 +14,14 @@ import mimetypes
 import os
 import pathlib
 import shutil
+import time
 
 log = logging.getLogger(__name__)
 
 OPS_PREFIX = "_ops/"
+# Bytes per top-level folder at the map poll's last full listing: other jobs list only their own folder
+# (owner 2026-12-06: Class A budget; a full listing is ~60 calls, measured ~59k objects in the manifest)
+INVENTORY_KEY = "_ops/inventory.json"
 
 
 class StorageCapError(RuntimeError):
@@ -38,7 +42,7 @@ class _Base:
     # ------------------------------------------------------------ backend primitives
     def _get(self, key: str) -> bytes | None: raise NotImplementedError
     def _put(self, key: str, data: bytes, cache_control: str) -> None: raise NotImplementedError
-    def _list(self) -> dict[str, int]: raise NotImplementedError
+    def _list(self, prefix: str = "") -> dict[str, int]: raise NotImplementedError
     def _delete(self, keys: list[str]) -> None: raise NotImplementedError
 
     # ------------------------------------------------------------ request budget
@@ -75,9 +79,23 @@ class _Base:
         self.ops["class_a"] += 1
         self._put(key, data, cache_control)
 
-    def list_sizes(self) -> dict[str, int]:
-        """{key: bytes} of every object in the bucket (one Class A call per 1000 keys)."""
-        sizes = self._list()
+    def inventory_bytes(self) -> dict[str, int] | None:
+        """Bytes per top-level folder from the last full listing (INVENTORY_KEY, written by the map poll)."""
+        inv = self.get_json(INVENTORY_KEY)
+        return (inv or {}).get("by_prefix")
+
+    def save_inventory(self, sizes: dict[str, int]) -> None:
+        by: dict[str, int] = {}
+        for k, v in sizes.items():
+            top = k.split("/", 1)[0]
+            by[top] = by.get(top, 0) + v
+        self.put_bytes(INVENTORY_KEY, json.dumps({"by_prefix": by, "objects": len(sizes),
+                                                  "utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}).encode(),
+                       "no-cache")
+
+    def list_sizes(self, prefix: str = "") -> dict[str, int]:
+        """{key: bytes} of every object in the bucket, or under prefix (one Class A call per 1000 keys)."""
+        sizes = self._list(prefix)
         self.ops["class_a"] += max(1, -(-len(sizes) // 1000))
         return sizes
 
@@ -165,9 +183,9 @@ class LocalStore(_Base):
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(data)
 
-    def _list(self):
-        return {p.relative_to(self.root).as_posix(): p.stat().st_size
-                for p in self.root.rglob("*") if p.is_file()}
+    def _list(self, prefix=""):
+        return {k: v for k, v in ((p.relative_to(self.root).as_posix(), p.stat().st_size)
+                                  for p in self.root.rglob("*") if p.is_file()) if k.startswith(prefix)}
 
     def _delete(self, keys):
         for k in keys:
@@ -212,9 +230,9 @@ class R2Store(_Base):
         self.s3.put_object(Bucket=self.bucket, Key=key, Body=data, ContentType=_content_type(key),
                            CacheControl=cache_control)
 
-    def _list(self):
+    def _list(self, prefix=""):
         out = {}
-        for page in self.s3.get_paginator("list_objects_v2").paginate(Bucket=self.bucket):
+        for page in self.s3.get_paginator("list_objects_v2").paginate(Bucket=self.bucket, Prefix=prefix):
             for o in page.get("Contents", []):
                 out[o["Key"]] = o["Size"]
         return out

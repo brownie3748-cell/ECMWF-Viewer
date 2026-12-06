@@ -380,6 +380,7 @@ def cmd_poll(args, cfg):
         return
 
     sizes = st.list_sizes()
+    st.save_inventory(sizes)
     error = None
     # 1) prune: drop runs from the manifest first, then delete their objects
     removed = []
