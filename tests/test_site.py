@@ -360,7 +360,7 @@ class DerivedNew(unittest.TestCase):
         import numpy as np
         from render import derive
         te = derive.theta_e(np.array([293.15]), np.array([0.012]), 850.0)[0]
-        self.assertTrue(340 < te < 348, te)            # about 344 K (Bolton 1980)
+        self.assertTrue(336 < te < 344, te)            # about 340 K (classic form; Bolton 1980 gave 344 K)
         q = derive.specific_humidity(np.array([80.0]), np.array([270.0]), 700.0)
         self.assertAlmostEqual(float(derive.relative_humidity(q, np.array([270.0]), 700.0)[0]), 80.0, places=2)
 

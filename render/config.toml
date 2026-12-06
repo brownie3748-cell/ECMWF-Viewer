@@ -304,7 +304,7 @@ credit = "Anomaly vs ERA5 1990-2019 climatology: contains modified Copernicus Cl
 mask_color = "#d4d4d4"            # 925 / 850 hPa below ground
 
 [charts.ept]
-# Equivalent potential temperature (Bolton 1980) at 925 / 850 / 700 hPa (owner 2026-11-24). From t and q (IFS and
+# Equivalent potential temperature (classic theta * exp(Lv r / cp T), 2026-12-06; Bolton 1980 before) at 925 / 850 / 700 hPa (owner 2026-11-24). From t and q (IFS and
 # KIM 700 hPa: q from r), so no extra download.
 title = "{level}hPa Equivalent Potential Temperature (K), GPH (gpm), Wind (kt)"
 # Owner 2026-11-24 (second pass, after the KMA GDAPS 700 hPa theta-e chart): below 279 K white (grey lines only);
@@ -782,6 +782,22 @@ levels = [0.05, 0.1, 0.5, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 15, 20, 25, 30, 40, 50,
 colors = ["#00c8ff", "#009bf5", "#0033f5", "#00ff00", "#00be00", "#008c00", "#005a00", "#ffff00", "#ffdc1f",
           "#f9cd00", "#e0b900", "#ccaa00", "#ff6600", "#ff3200", "#d80000", "#b40000", "#e6a5ff", "#d168ff",
           "#aa2eff", "#9600d3", "#b4b4e4", "#464cac", "#00038b", "#333333"]
+
+[tcomp]
+# 기온 비교 tab (owner 2026-12-06): ENS 2 m T forecast per run and city next to the observed ASOS temperature
+# (render/tcomp.py, tcomp.yml hourly). Cities: the ENS meteogram points of cities_from.
+models = ["aifsens", "ifsens"]
+cities_from = "aifsens"
+prefix = "tcomp/"
+span_h = 240                        # forecast hours shown (owner's example: about 10 days)
+obs_url = "https://apihub.kma.go.kr/api/typ01/url/kma_sfctm2.php?tm={tm}&stn=0&help=0"
+obs_days = 5                        # observed hours kept (the oldest ENS run shown is about 3.5 days old)
+obs_delay_min = 10                  # the hour's ASOS row is fetched from HH:10 (estimated)
+max_hours_per_run = 48              # first run: backfill in steps
+time_budget_min = 15
+timeout_s = 90
+retries = 4
+credit = "Forecast: ECMWF open data (CC BY 4.0), point values. Observed: KMA ASOS via API Hub (KOGL Type 1). Normals: KMA."
 
 [compare.forecast]
 # KMA forecast rainfall as grid numbers (owner's API Hub URLs, 2026-11-28; measured M10 round 2): 단기 PCP / 초단기 RN1,

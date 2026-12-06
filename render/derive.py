@@ -180,13 +180,12 @@ def ensure_q(F, level: int) -> None:
 
 
 def theta_e(t_k: np.ndarray, q: np.ndarray, p_hpa: float) -> np.ndarray:
-    """Equivalent potential temperature (K), Bolton (1980) eq. 43, with T_L from eq. 21 (vapour pressure)."""
+    """Equivalent potential temperature (K), the classic form theta * exp(Lv r / (cp T)) (owner 2026-12-06: KMA's
+    ECMWF 925 hPa chart has its 333 K edge where Bolton (1980) eq. 43, used before, gave 336 K; the classic form is
+    2.5-3.5 K lower at 330-340 K, estimated). Which formula KMA uses is UNVERIFIED."""
     r = np.maximum(q, 1e-7) / (1.0 - q)                 # mixing ratio kg/kg
-    e = p_hpa * r / (0.622 + r)                          # hPa
-    tl = 2840.0 / (3.5 * np.log(t_k) - np.log(e) - 4.805) + 55.0
-    rg = r * 1000.0
-    th = t_k * (1000.0 / p_hpa) ** (0.2854 * (1.0 - 0.28e-3 * rg))
-    return (th * np.exp((3.376 / tl - 0.00254) * rg * (1.0 + 0.81e-3 * rg))).astype(np.float32)
+    th = t_k * (1000.0 / p_hpa) ** 0.2854
+    return (th * np.exp(2.5e6 * r / (1004.0 * t_k))).astype(np.float32)
 
 
 def relative_vorticity(u, v, lat, lon):
