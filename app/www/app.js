@@ -55,8 +55,6 @@ const ensGroup = (id) => (id || "").split("_")[0];
 const ensCity = (id) => (id || "").split("_").slice(1).join("_");
 const LABELS = Object.fromEntries(CHIPS.concat(ANOM_CHIPS, CMP_CHIPS));
 // 기온 비교 chips: tc_<city>, named and ordered like the meteogram cities
-const TC_CHIPS = CHIPS.filter(([id]) => id.startsWith("plume_")).map(([id, name]) => ["tc_" + id.slice(6), name]);
-for (const [id, name] of TC_CHIPS) LABELS[id] = name;
 
 const $ = (id) => document.getElementById(id);
 
@@ -132,10 +130,10 @@ const chartDef = (id) => M().charts.find((c) => c.id === id);
 // Ensemble meteogram models (graph charts only): lower model row, own chips, always the newest run.
 const isEns = (mod) => mod.charts.length > 0 && mod.charts.every((c) => c.domain === "graph");
 // Model kinds: map charts, ensemble meteograms (lower row), KMA forecast images (예보). Each kind has its own chips.
-const kindOf = (mod) => (["dfs", "cmp", "tcomp"].includes(mod.kind) ? mod.kind : isEns(mod) ? "ens" : "map");
+const kindOf = (mod) => (["dfs", "cmp"].includes(mod.kind) ? mod.kind : isEns(mod) ? "ens" : "map");
 // Main tabs (owner 2026-11-28): 차트 (map models and 예보), 앙상블 (meteograms), 강수 비교. Each tab keeps its own view
 // (model, run, valid time, chart) while another tab is open.
-const tabOf = (mod) => ({ ens: "ens", cmp: "cmp", tcomp: "tcomp" })[kindOf(mod)] || "map";
+const tabOf = (mod) => ({ ens: "ens", cmp: "cmp" })[kindOf(mod)] || "map";
 function chartKind(id) {
   const mod = state.m.models.find((x) => x.charts.some((c) => c.id === id));
   return mod ? kindOf(mod) : "map";
@@ -258,7 +256,7 @@ function drawShift(layer, img, r, chartId) {
 function refreshShift() {
   if (!state.m || !run()) return;
   drawObs();
-  if (isEns(M()) || M().kind === "tcomp") drawShift($("shift-layer"), $("img-base"), run(), state.chart);
+  if (isEns(M())) drawShift($("shift-layer"), $("img-base"), run(), state.chart);
   else { $("shift-layer").hidden = true; $("shift-layer").innerHTML = ""; }
 }
 function shiftForm() {                     // info sheet: fill the form and show what today and tomorrow are
@@ -459,23 +457,9 @@ async function addCompareModels(m) {
   }
 }
 
-// ------------------------------------------------------------------ 기온 비교 (ENS 2 m T vs observed; owner 2026-12-06)
-// tcomp/index.json: per ENS model the runs' graphs (one per city) and their plot area (geom, with the y range);
-// tcomp/obs.json: ASOS hourly 2 m T per city (KST), updated every hour. The observed line is drawn here over the
-// graph, so it follows the newest hour without new images.
-function buildTcompModels(idx) {
-  if (!idx || !idx.models) return [];
-  return idx.models.filter((m) => m.runs.length).map((m) => ({
-    id: "tc_" + m.id, kind: "tcomp", label: m.label, latest: null,
-    attribution: "ECMWF open data (CC BY 4.0) · 기상청 ASOS (공공누리 제1유형)",
-    charts: idx.cities.map((c) => ({ id: "tc_" + c, title: c, domain: "tcomp" })),
-    runs: m.runs.map((r) => ({
-      run: r.run, steps: [0], wpsh: null, short: runShort(r.run),
-      urls: Object.fromEntries(Object.keys(r.geom).map((c) => [`tc_${c}`, { 0: `${state.base}tcomp/${m.id}/${r.run}/${c}.${r.ext}` }])),
-      geom: Object.fromEntries(Object.entries(r.geom).map(([c, g]) => [`tc_${c}`, g])),
-    })),
-  }));
-}
+// ------------------------------------------------------------------ observed 2 m T on the 앙상블 meteograms
+// tcomp/obs.json: ASOS hourly 2 m T per city (KST), updated every hour (tcomp.yml). The red line is drawn here over
+// the 2 m T panel (run.geom: panel keys, plot area and y range), so it follows the newest hour without new images.
 async function fetchJson(path) {
   try {
     const res = await fetch(state.base + path + "?t=" + Date.now(), { cache: "no-store" });
@@ -484,31 +468,32 @@ async function fetchJson(path) {
     return null;
   }
 }
-async function addTcompModels(m) {
-  const [idx, obs] = await Promise.all([fetchJson("tcomp/index.json"), fetchJson("tcomp/obs.json")]);
-  state.tcObs = obs;
-  state.tcModels = buildTcompModels(idx);
-  m.models.push(...state.tcModels);
+async function loadObs() { state.tcObs = await fetchJson("tcomp/obs.json"); }
+const obsCity = () => state.chart.replace(/^[a-z0-9]+_/, "");
+function hasObs() {                        // this run's graph has a 2 m T panel with its y range, and the city has obs
+  const r = run(), g = isEns(M()) && r && r.geom && r.geom[state.chart];
+  return !!(g && g.keys && g.ylim && g.keys.includes("t2m") && state.tcObs && state.tcObs.t[obsCity()]);
 }
 function obsUpTo() {                       // "6일 21시까지" of the city on screen
-  const t = state.tcObs && state.tcObs.t[state.chart.slice(3)];
+  const t = state.tcObs && state.tcObs.t[obsCity()];
   const last = t && Object.keys(t).sort().pop();
   return last ? `${+last.slice(6, 8)}일 ${+last.slice(8, 10)}시까지` : "없음";
 }
-// Observed line over a 기온 비교 graph: x from the run's time axis (geom.x, geom.h), y from geom.ylim.
+// Observed line over the 2 m T panel: x from the run's time axis (geom.x, geom.h), y from that panel's ylim.
 function drawObs() {
   const svg = $("obs-layer");
   svg.innerHTML = "";
   const r = run(), img = $("img-base");
-  const g = M().kind === "tcomp" && r && r.geom && r.geom[state.chart];
-  const t = g && state.tcObs && state.tcObs.t[state.chart.slice(3)];
+  const g = isEns(M()) && r && r.geom && r.geom[state.chart];
+  const pi = g && g.keys && g.ylim ? g.keys.indexOf("t2m") : -1;     // meteograms rendered before 2026-12-06: none
+  const t = pi >= 0 && state.tcObs && state.tcObs.t[obsCity()];
   if (!t || !img.naturalWidth || !img.clientWidth) { svg.setAttribute("hidden", ""); return; }
   const W = img.clientWidth, H = img.clientHeight;
   const k = Math.min(W / img.naturalWidth, H / img.naturalHeight);
   const w = img.naturalWidth * k, h = img.naturalHeight * k;
   Object.assign(svg.style, { left: `${(W - w) / 2}px`, top: `${(H - h) / 2}px`, width: `${w}px`, height: `${h}px` });
   svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
-  const t0 = parseRun(r.run), [x0, x1] = g.x, [yt, yb] = g.y[0], [lo, hi] = g.ylim;
+  const t0 = parseRun(r.run), [x0, x1] = g.x, [yt, yb] = g.y[pi], [lo, hi] = g.ylim[pi];
   const pts = Object.keys(t).sort().map((key) => {
     const hrs = (kstKeyDate(key) - t0) / 3600e3;
     return hrs < 0 || hrs > g.h ? null : [(x0 + (x1 - x0) * hrs / g.h) * w, (yb - (yb - yt) * (t[key] - lo) / (hi - lo)) * h];
@@ -538,8 +523,8 @@ function drawObs() {
   svg.append(clip, gEl, end);
   svg.removeAttribute("hidden");               // an <svg> has no .hidden property
 }
-async function refreshObs() {              // every 10 min while 기온 비교 is open
-  if (document.hidden || !state.m || kindOf(M()) !== "tcomp") return;
+async function refreshObs() {              // every 10 min while 앙상블 is open
+  if (document.hidden || !state.m || !isEns(M())) return;
   const obs = await fetchJson("tcomp/obs.json");
   if (obs && (!state.tcObs || obs.generated_utc !== state.tcObs.generated_utc)) { state.tcObs = obs; render(); }
 }
@@ -553,7 +538,7 @@ async function init(keepView, toLatest) {
     state.m = await loadManifest();
     await addForecastModel(state.m);
     await addCompareModels(state.m);
-    await addTcompModels(state.m);
+    await loadObs();
     $("notice-link").href = state.base + "NOTICE.txt";
     buildModels();
     buildChartPicker();
@@ -576,7 +561,6 @@ async function refreshLive() {
     const dfs = state.m.models.find((x) => x.kind === "dfs");
     if (dfs) m.models.push(dfs);                // 예보 has its own index (forecast.yml), kept as it is
     m.models.push(...buildCompareModels(m, state.cmpIndex, state.cmpNow));   // model maps of the new runs, same radar hours
-    m.models.push(...(state.tcModels || []));                  // 기온 비교: its own index (tcomp.yml)
     const prev = run() ? run().run : null;
     const prevValid = prev ? addH(parseRun(prev), state.step) : null;
     if (state.timer || $("compare-dlg").open) return;      // started while the manifest loaded
@@ -608,8 +592,9 @@ async function refreshCmpNow() {
 // 강수 비교 model sources (KIM, IFS, 단기, 초단기; owner 2026-11-29): the hour boxes pick the valid hour, the play bar
 // steps through the runs that have it (old -> new), so an old radar hour is compared with the runs made before it.
 // 기온 비교 (2026-12-06) works the same way with one image per run: every run is a frame (rstep 0).
-const cmpRunMode = () => M().kind === "tcomp" || (M().kind === "cmp" && M().id !== "cmp_radar");
-const rstep = (r, valid) => (M().kind === "tcomp" ? 0 : (valid - parseRun(r.run)) / 3600e3);
+// 강수 비교 models and the 앙상블 meteograms (owner 2026-12-06): the play bar moves through the runs
+const cmpRunMode = () => isEns(M()) || (M().kind === "cmp" && M().id !== "cmp_radar");
+const rstep = (r, valid) => (isEns(M()) ? 0 : (valid - parseRun(r.run)) / 3600e3);
 function cmpFrames(valid) {                  // indices of the runs with an image for this valid time, oldest first
   const out = [];
   M().runs.forEach((r, i) => { if (stepsFor(r, state.chart).includes(rstep(r, valid))) out.push(i); });
@@ -754,10 +739,9 @@ function buildModels() {
   $("models").innerHTML = "";
   $("ens-models").innerHTML = "";
   $("cmp-models").innerHTML = "";
-  $("tcomp-models").innerHTML = "";
   state.m.models.forEach((mod) => {
     if (isEns(mod)) { $("ens-models").appendChild(ensButton(mod)); return; }
-    const nav = mod.kind === "cmp" ? $("cmp-models") : mod.kind === "tcomp" ? $("tcomp-models") : $("models");
+    const nav = mod.kind === "cmp" ? $("cmp-models") : $("models");
     const b = document.createElement("button");
     b.className = "model";
     b.textContent = mod.label;
@@ -832,7 +816,6 @@ function updateModels() {
   $("models").hidden = tab !== "map";
   $("ens-models").hidden = tab !== "ens";
   $("cmp-models").hidden = tab !== "cmp";
-  $("tcomp-models").hidden = tab !== "tcomp";
   document.querySelectorAll("#main-tabs button").forEach((b) => {
     b.classList.toggle("on", b.dataset.main === tab);
     b.disabled = !state.m.models.some((x) => tabOf(x) === b.dataset.main && x.runs.length);
@@ -880,7 +863,7 @@ function buildChartPicker() {
   };
   const grouped = new Set(CHIP_GROUPS.flatMap(([, items]) => items.map(([id]) => id)));
   const done = new Set();
-  const order = CHIPS.concat(ANOM_CHIPS, CMP_CHIPS, TC_CHIPS).map(([id]) => id).filter((id) => all.includes(id))
+  const order = CHIPS.concat(ANOM_CHIPS, CMP_CHIPS).map(([id]) => id).filter((id) => all.includes(id))
     .concat(all.filter((id) => !LABELS[id]));
   order.forEach((id) => {
     if (!grouped.has(id)) { nav.append(chip(id, LABELS[id] || chartTitle(id), false)); return; }
@@ -952,7 +935,7 @@ function buildStepGrid() {
   grid.innerHTML = "";
   const runMode = cmpRunMode();
   grid.classList.toggle("runs", runMode);
-  const tc = M().kind === "tcomp";
+  const tc = isEns(M());
   $("cmp-hours").hidden = $("cmp-hours-title").hidden = !runMode || tc;
   $("cmp-hours").innerHTML = "";
   $("steps-title").textContent = tc ? "런" : runMode ? `런 (${kstParts(currentValid()).h}시까지 누적)`
@@ -1113,20 +1096,19 @@ function render() {
   $("prev").setAttribute("aria-label", runMode ? "이전 런" : "이전 시각");
   $("next").setAttribute("aria-label", runMode ? "다음 런" : "다음 시각");
 
-  const ens = isEns(M());                     // meteogram: one image per run, no time controls / WPSH
-  ["controls", "slider", "steps-card", "toggles"].forEach((id) => { $(id).hidden = ens; });
-  if (M().kind === "cmp" || M().kind === "tcomp") $("toggles").hidden = true;      // no WPSH line
-  $("compare").hidden = ["dfs", "cmp", "tcomp"].includes(M().kind);   // 예보 / 강수 비교 / 기온 비교: nothing to compare
+  const ens = isEns(M());                     // meteogram: one image per run, the play bar moves through the runs
+  ["controls", "slider", "steps-card"].forEach((id) => { $(id).hidden = false; });
+  $("toggles").hidden = ens || M().kind === "cmp";      // no WPSH line
+  $("compare").hidden = ["dfs", "cmp"].includes(M().kind);   // 예보 / 강수 비교: nothing to compare
   $("compare").textContent = ens ? "과거 런 비교" : "과거 런 비교 (같은 시각)";
   // meteogram: the end of the forecast ("12/11(금) 3시까지"); older manifests without end_step: the run time
-  const tc = M().kind === "tcomp";
-  $("valid-kst").textContent = tc ? `${fmtKst(valid)} 발표 런` : ens && r.end_step != null ? `${fmtKst(addH(parseRun(r.run), r.end_step))}까지`
+  $("valid-kst").textContent = ens && r.end_step != null ? `${fmtKst(addH(parseRun(r.run), r.end_step))}까지`
     : fmtKst(valid);
-  const badge = ens || tc ? null : shiftBadge(valid);      // 근무 표시: (주) / (야) / (휴) after the valid time
+  const badge = ens ? null : shiftBadge(valid);      // 근무 표시: (주) / (야) / (휴) after the valid time
   if (badge) $("valid-kst").append(badge);
-  $("valid-sub").textContent = ens ? `${fmtUtc(valid)} 런 · ${M().label} ${chartLabel(state.chart)} ${ensGroupLabel(state.chart)} 앙상블`
+  $("valid-sub").textContent = ens ? `${fmtUtc(valid)} 런 ${pos + 1}/${n} · ${M().label} ${chartLabel(state.chart)} ${ensGroupLabel(state.chart)} 앙상블`
+      + (hasObs() ? ` · 빨간 선: 관측 ${obsUpTo()}` : "")
     : r.srcs ? `${chartLabel(state.chart)} · ${(r.srcs[state.chart] || {})[state.step] || ""}`
-    : tc ? `${M().label} ${chartLabel(state.chart)} 2 m 기온 · ${runShort(r.run)} 런 ${pos + 1}/${n} · 검은 선: 관측 ${obsUpTo()}`
     : M().kind === "cmp" && state.step === r.nowStep ? `${nowRange(r.nowTm, +state.chart.slice(3))} ${chartLabel(state.chart)} 누적 · 레이더 최신 (10분마다)`
     : runMode ? `${chartLabel(state.chart)} 누적 · ${M().label} · ${r.label || runShort(r.run) + " 런"} (+${state.step}h) · 런 ${pos + 1}/${n}`
     : M().kind === "cmp" ? `${fmtUtc(valid)}까지 ${chartLabel(state.chart)} 누적 · ${M().label} · ${r.label || runShort(r.run) + " 런"}`
