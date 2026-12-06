@@ -415,6 +415,8 @@ class AifsEns(unittest.TestCase):
         self.assertTrue(0 < g["x"][0] < g["x"][1] < 1)
         self.assertTrue(all(0 < a < b < 1 for a, b in g["y"]))
         self.assertEqual(g["h"], max(ens.steps(e)))
+        i = g["keys"].index("t2m")                   # the app's observed line goes on this panel, in this y range
+        self.assertTrue(g["ylim"][i][0] < 3 < 8 < g["ylim"][i][1])
         self.assertEqual(site.run_entry({"run": "2026112500", "steps": [0], "wpsh": None,
                                          "geom": {"plume_seoul": g}})["geom"]["plume_seoul"], g)
         old = {s: {k: v for k, v in x.items() if k != "z500"} for s, x in series.items()}   # stored before z500

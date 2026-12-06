@@ -267,7 +267,9 @@ def plume(cfg: dict, run: dt.datetime, series: dict, name: str, chart: str = "pl
         # draws its own time bands over the graph (근무 표시, 2026-11-29) without knowing matplotlib's layout
         pos = [ax.get_position() for ax in axes]
         geom.update(x=[round(float(pos[0].x0), 4), round(float(pos[0].x1), 4)], h=int(st[-1]),
-                    y=[[round(float(1 - q.y1), 4), round(float(1 - q.y0), 4)] for q in pos])
+                    y=[[round(float(1 - q.y1), 4), round(float(1 - q.y0), 4)] for q in pos],
+                    # panel keys and y ranges: the app draws the observed 2 m T over the t2m panel (owner 2026-12-06)
+                    keys=[k for k, _ in panels], ylim=[[float(v) for v in ax.get_ylim()] for ax in axes])
     import io
     buf = io.BytesIO()
     fig.savefig(buf, format="png")
