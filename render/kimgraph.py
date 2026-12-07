@@ -5,8 +5,9 @@ Only what the graphs need is fetched (owner: "only fetch data you need to draw")
   hgt 500, T 850 / 925, q 850 / 925 (data P) and t2m, prec_acc (data U). Text reply, measured 2026-12-07 (M8): rows
   "# j = k" south to north, X = lon * 12 + 1, Y = (lat + 90) * 12 + 0.5 (the reply's X / Y for 127.44 E 36.64 N and its
   box corner "lat1 = 32.9" for Y 1475 fit only this latitude offset).
-- KIML (getKIMLdapsUnisAll, single-level Korea grid, 1 km): temp every 3 h and rain every hour (one whole grid per
-  request, about 2 MB, measured). Its grid is KMA's Lambert conformal grid (30 / 60 N, 126 E / 38 N origin at x0, y0
+- KIML (getKIMLdapsUnisAll, single-level Korea grid, 1 km): temp and prec (rain accumulated from the run start, mm) every
+  3 h, one whole grid per request, about 2 MB (measured). dataTypeCd rain is all zeros, also in a wet window
+  (measured 2026-12-07, M8), so it is not used. Its grid is KMA's Lambert conformal grid (30 / 60 N, 126 E / 38 N origin at x0, y0
   km from the first point; rows south to north, an assumption checked against KIMG in the job log).
 
 Graphs: graphs/<model>/<run>/<chart>_<city>.<ext>, listed in graphs/index.json; the app draws them in the 그래프 tab
@@ -123,16 +124,26 @@ def kimg_series(cfg: dict, hub: Hub, run: dt.datetime, steps: list[int], points:
         s, (data, name, level) = job
         q = {"group": "KIMG", "nwp": "NE57", "data": data, "name": name, "map": "S", "sub": ",".join(map(str, box)),
              "tmfc": f"{run:%Y%m%d%H}", "hf": s, "disp": "A", "help": 0, "level": level}
-        return job, parse_xy(hub.get(XY_URL, q).decode("utf-8", "replace"))
+        try:
+            return job, parse_xy(hub.get(XY_URL, q).decode("utf-8", "replace"))
+        except (RuntimeError, ValueError) as e:         # HTTP 504 etc.: a gap in the graph, not a lost run
+            log.warning("kimg %s +%d %s: %s", f"{run:%Y%m%d%H}", s, f[1], str(e)[:100])
+            return job, None
 
     out: dict = {p["id"]: {} for p in points}
+    failed = 0
     with cf.ThreadPoolExecutor(cfg["kimgraph"]["parallel"]) as ex:
         for (s, f), a in ex.map(one, jobs):
+            if a is None:
+                failed += 1
+                continue
             key, add = KIMG_FIELDS[f]
             for p in points:
                 v = kimg_at(a, box, p["lat"], p["lon"])
                 if v is not None:
                     out[p["id"]].setdefault(s, {})[key] = round(v + add, 5)
+    if failed > cfg["kimgraph"]["kimg"]["max_failed_share"] * len(jobs):
+        raise RuntimeError(f"{failed} of {len(jobs)} requests failed")     # too many gaps: the next hour tries again
     return out
 
 
@@ -171,9 +182,9 @@ def kiml_at(g: dict, lat: float, lon: float) -> float | None:
 
 def kiml_series(cfg: dict, hub: Hub, run: dt.datetime, points: list[dict]) -> dict:
     c = cfg["kimgraph"]["kiml"]
-    base = f"{run + KST:%Y%m%d%H}00"
-    jobs = [("temp", h) for h in range(0, c["max_lead_h"] + 1, c["temp_every_h"])] + \
-           [("rain", h) for h in range(1, c["max_lead_h"] + 1)]
+    base = f"{run + KST:%Y%m%d%H}00"                  # baseTime is KST (a run is available hours after it, measured)
+    hours = range(0, c["max_lead_h"] + 1, c["step_h"])
+    jobs = [("temp", h) for h in hours] + [("prec", h) for h in hours if h > 0]
 
     def one(job):
         code, h = job
@@ -181,7 +192,6 @@ def kiml_series(cfg: dict, hub: Hub, run: dt.datetime, points: list[dict]) -> di
         return job, parse_kiml(raw)
 
     out: dict = {p["id"]: {0: {"tp": 0.0}} for p in points}
-    rain: dict = {p["id"]: {} for p in points}
     with cf.ThreadPoolExecutor(cfg["kimgraph"]["parallel"]) as ex:
         for (code, h), g in ex.map(one, jobs):
             for p in points:
@@ -190,14 +200,8 @@ def kiml_series(cfg: dict, hub: Hub, run: dt.datetime, points: list[dict]) -> di
                     continue
                 if code == "temp":
                     out[p["id"]].setdefault(h, {})["t2m"] = round(v, 2)
-                else:
-                    rain[p["id"]][h] = max(0.0, v)
-    for p in points:                                   # hourly rain -> cumulative tp at every 3 h
-        tot, r = 0.0, rain[p["id"]]
-        for h in range(1, c["max_lead_h"] + 1):
-            tot += r.get(h, 0.0)
-            if h % 3 == 0:
-                out[p["id"]].setdefault(h, {})["tp"] = round(tot, 2)
+                else:                                       # accumulated rain since the run start, mm
+                    out[p["id"]].setdefault(h, {})["tp"] = round(max(0.0, v), 2)
     return out
 
 
