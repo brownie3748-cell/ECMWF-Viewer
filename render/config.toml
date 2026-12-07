@@ -429,6 +429,7 @@ override = { data = { max_step_main = 360 } }
 [[models]]
 id = "ifs01"
 label = "IFS 0.1°"
+enabled = false                 # owner 2026-12-07: off (not used; 1.54 GB of storage and ~2.5k R2 writes a day, measured / estimated); the poll removes its runs
 charts = ["msl", "snow", "t2m", "gz925", "mfc925", "ept925", "gz850", "mfc850", "ept850", "gz700", "rh700", "ept700", "gz500", "wpsh500",
           "a_t2m", "a_gz500", "a_t925", "a_t850", "a_t700", "a_ept925", "a_ept850", "a_ept700"]
 [models.override.data]
