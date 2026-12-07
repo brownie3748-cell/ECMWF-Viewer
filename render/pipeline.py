@@ -92,17 +92,26 @@ def render_compare(run_s: str, step: int, window: int, now_path: str, prev_path:
     return {"step": step, "window": window, "bytes": len(data)}
 
 
-def compare_charts(cfg: dict, pool, run: dt.datetime, gdir: pathlib.Path, rdir: pathlib.Path) -> dict:
-    """강수 비교 maps of a finished run: for each window, every step whose window start was also rendered here.
-    Returns {"cmp": {window: [steps]}, "images", "bytes"} (empty for a model without compare windows)."""
+def compare_pairs(cfg: dict, gdir: pathlib.Path, skip: set,
+                  ready: set | None = None) -> list[tuple[int, int, pathlib.Path, pathlib.Path]]:
+    """(window, step, tp at step, tp at step - window) of the 강수 비교 maps that can be drawn now and are not in skip
+    (ready: only these steps, i.e. steps whose render finished)."""
     tdir = gdir / "tp"
     have = {int(p.stem): p for p in tdir.glob("*.npz")} if tdir.exists() else {}
+    if ready is not None:
+        have = {k: v for k, v in have.items() if k in ready}
+    return [(w, s, have[s], have[s - w]) for w in compare_windows(cfg) for s in sorted(have)
+            if s > 0 and s - w in have and (w, s) not in skip]
+
+
+def compare_charts(cfg: dict, pool, run: dt.datetime, gdir: pathlib.Path, rdir: pathlib.Path,
+                   skip: set | None = None) -> dict:
+    """강수 비교 maps of a finished run: for each window, every step whose window start was also rendered here
+    (except the (window, step) pairs in skip, drawn while the run was rendered).
+    Returns {"cmp": {window: [steps]}, "images", "bytes"} (empty for a model without compare windows)."""
     futs = []
-    for w in compare_windows(cfg):
-        for s in sorted(have):
-            if s - w in have and s > 0:
-                futs.append(pool.submit(render_compare, f"{run:%Y%m%d%H}", s, w, str(have[s]), str(have[s - w]),
-                                        str(rdir)))
+    for w, s, now_p, prev_p in compare_pairs(cfg, gdir, skip or set()):
+        futs.append(pool.submit(render_compare, f"{run:%Y%m%d%H}", s, w, str(now_p), str(prev_p), str(rdir)))
     out = {}
     nbytes = 0
     for f in futs:
@@ -222,6 +231,12 @@ def render_run(cfg: dict, sources, run: dt.datetime, site: pathlib.Path, work: p
     gdir = work / "grib" / model / run_s
     gdir.mkdir(parents=True, exist_ok=True)
     tp_put, tp_get = resume.get("tp_put"), resume.get("tp_get")
+    # 강수 비교 maps while the run is rendered (owner 2026-12-07: a KIM run still loading had none): each map is drawn
+    # as soon as both of its steps are done and handed to on_cmp (stored and published with the partial run)
+    on_cmp = resume.get("on_cmp")
+    cmp_sub = {(int(w), s) for w, ss in (resume.get("cmp") or {}).items() for s in ss}
+    cmp_done = {str(w): list(ss) for w, ss in (resume.get("cmp") or {}).items()}
+    cmp_futs: list = []
     if done and tp_get:                  # 강수 비교: the resumed steps' precipitation, kept in the store
         tp_get(gdir / "tp", sorted(done))
     steps = steps if steps is not None else sorted(fetch.published_steps(run.hour, cfg)
@@ -244,10 +259,27 @@ def render_run(cfg: dict, sources, run: dt.datetime, site: pathlib.Path, work: p
                 handled.add(id(f))
                 results.append(r)
                 if on_step:
-                    on_step(r, sorted(rdir.glob(f"*_{r['step']:03d}.*")))
+                    on_step(r, sorted(p for p in rdir.glob(f"*_{r['step']:03d}.*") if not p.name.startswith("cmp")))
                 tp = gdir / "tp" / f"{r['step']}.npz"
                 if tp_put and tp.exists():
                     tp_put(r["step"], tp)
+            if on_cmp:
+                ready = {int(k) for k in done} | {x["step"] for x in results}
+                for w, s, now_p, prev_p in compare_pairs(cfg, gdir, cmp_sub, ready):
+                    cmp_sub.add((w, s))
+                    cmp_futs.append(pool.submit(render_compare, run_s, s, w, str(now_p), str(prev_p), str(rdir)))
+                for f in list(cmp_futs):
+                    if not (block or f.done()):
+                        continue
+                    cmp_futs.remove(f)
+                    try:
+                        c = f.result()
+                    except Exception as e:  # noqa: BLE001     # a 강수 비교 map never fails the run
+                        log.warning("%s %s: 강수 비교 map skipped (%r)", model, run_s, e)
+                        continue
+                    p = rdir / f"cmp{c['window']}_{c['step']:03d}.{encode.EXT[cfg['output']['format']]}"
+                    on_cmp(c, p)
+                    cmp_done.setdefault(str(c["window"]), []).append(c["step"])
 
         # A step whose download keeps failing (KMA: 'HTTP 200 # ERROR: CGI ...' for one field, 2026-11-18) is put
         # aside and tried once more at the end; if it still fails, the run is published without it as long as
@@ -305,7 +337,11 @@ def render_run(cfg: dict, sources, run: dt.datetime, site: pathlib.Path, work: p
         missing = pending
         if len(missing) > allow:
             raise RuntimeError(f"{len(missing)} steps failed to download: {missing}")
-        cmp = compare_charts(cfg, pool, run, gdir, rdir)
+        cmp = compare_charts(cfg, pool, run, gdir, rdir, cmp_sub)
+        if cmp_done:                                     # maps drawn during the run (already stored)
+            merged = {w: sorted(set(cmp.get("cmp", {}).get(w, [])) | set(ss)) for w, ss in cmp_done.items()}
+            merged.update({w: ss for w, ss in cmp.get("cmp", {}).items() if w not in merged})
+            cmp = {"cmp": dict(sorted(merged.items())), "images": cmp.get("images", 0), "bytes": cmp.get("bytes", 0)}
     shutil.rmtree(gdir, ignore_errors=True)
     meta = dict(run_summary(cfg, run, results), **{
         "model": model,

@@ -672,7 +672,10 @@ function selectModel(id, keepRun, keepValid, findValid) {
     state.chart = anom ? anom.id : near && chartIn(mod, near) ? near
       : chartIn(mod, "gz500") ? "gz500" : mod.charts.find((c) => !c.overlay_of).id;
   }
-  if (kind === "dfs") state.runIdx = Math.min(+(localStorage.getItem("dfs_mode") || 0), mod.runs.length - 1);
+  if (kind === "dfs") {
+    if (keepRun && mod.runs[state.runIdx].run === keepRun) localStorage.setItem("dfs_mode", String(state.runIdx));   // from 강수 비교
+    else state.runIdx = Math.min(+(localStorage.getItem("dfs_mode") || 0), mod.runs.length - 1);
+  }
   if (kind === "ens" && !keepRun) {             // newest run that has this graph (강수: runs from 2026-11-27 on)
     for (let i = mod.runs.length - 1; i >= 0; i--) {
       if (stepsFor(mod.runs[i], state.chart).length) { state.runIdx = i; break; }
@@ -743,6 +746,7 @@ function selectTab(tab) {
 // Main tab: back to that tab's last view; the first time, its last model (강수 비교: 레이더) at its newest time.
 function selectMain(tab) {
   if (tabOf(M()) === tab) return;
+  const leaving = tabOf(M());
   stop();
   if (run()) state.views[tabOf(M())] = { model: state.model, run: run().run, valid: currentValid(), chart: state.chart };
   const mods = state.m.models.filter((x) => tabOf(x) === tab && x.runs.length);
@@ -751,6 +755,21 @@ function selectMain(tab) {
   const want = v ? v.model : localStorage.getItem("model_" + tab);
   const def = mods.find((x) => x.id === state.m.default_model) || mods[0];
   const id = mods.some((x) => x.id === want) ? want : def.id;
+  // 강수 비교 -> 차트 (owner 2026-12-07): open the model and run picked there, at the same valid time; 단기 / 초단기
+  // open 예보 (초단기 → 단기 / 단기만), on its 강수량 element when the 차트 tab had no element of 예보 yet
+  const from = state.views.cmp && state.views.cmp.model;
+  if (tab === "map" && leaving === "cmp" && from && from.startsWith("cmp_") && from !== "cmp_radar" && state.views.cmp.run) {
+    const src = from.slice(4), fc = src === "shrt" || src === "vsrt";
+    const target = state.m.models.find((x) => (fc ? x.kind === "dfs" : x.id === src) && x.runs.length);
+    if (target) {
+      const r = fc ? (target.runs.find((x) => x.run.endsWith("m" + (src === "vsrt" ? 0 : 1))) || {}).run : state.views.cmp.run;
+      if (v && chartIn(target, v.chart)) state.chart = v.chart;
+      else if (fc && chartIn(target, "dfs_pcp")) state.chart = "dfs_pcp";
+      else if (v) state.chart = v.chart;
+      selectModel(target.id, r, state.views.cmp.valid);
+      return;
+    }
+  }
   if (v) { state.chart = v.chart; selectModel(id, v.run, v.valid); return; }
   if (tab === "cmp") {
     const hours = (state.cmpIndex || {}).hours || [];

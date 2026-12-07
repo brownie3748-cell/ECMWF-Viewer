@@ -160,6 +160,8 @@ class LiveRun:
         part = st.get_json(self.key) or {}
         self.part = part if part.get("rv") == rv else {"rv": rv, "done": {}}
         self.done = dict(self.part["done"])             # resumed steps, then every step whose upload finished
+        self.cmp = {w: list(v) for w, v in (self.part.get("cmp") or {}).items()}   # 강수 비교 maps stored so far
+        self.cmp_dirty = False
         self.total = sum(sizes.values())
         self.cap = st.scfg["max_bytes"]
         self.cc = st.scfg["image_cache_control"]
@@ -173,7 +175,25 @@ class LiveRun:
 
     def resume(self) -> dict:
         return {"done": self.part["done"], "on_step": self.on_step, "deadline": self.deadline,
-                "tp_put": self.tp_put, "tp_get": self.tp_get}
+                "tp_put": self.tp_put, "tp_get": self.tp_get, "on_cmp": self.on_cmp, "cmp": self.cmp}
+
+    def on_cmp(self, result, path):
+        """render_run: one 강수 비교 map drawn while the run is rendered (owner 2026-12-07): stored now and listed in
+        the partial run, so the 강수 비교 tab has the newest run's hours before the whole run is done."""
+        data = path.read_bytes()
+        if self.total + len(data) > self.cap:
+            raise store_mod.StorageCapError(f"{self.prefix}: 강수 비교 map would pass the storage cap")
+        self.total += len(data)
+        self.st.check_budget(1)
+        self.st.put_bytes(self.prefix + path.name, data, self.cc)
+        path.unlink()
+        with self.lock:
+            self.sizes[self.prefix + path.name] = len(data)
+            ss = self.cmp.setdefault(str(result["window"]), [])
+            if result["step"] not in ss:
+                ss.append(result["step"])
+            self.cmp_dirty = True
+        self.maybe_publish()
 
     # 강수 비교 (2026-12-02): each step's precipitation (tp/<step>.npz) is kept in the store until the run is
     # finished, so a resumed run can still draw the comparison maps of the steps rendered before the stop.
@@ -237,8 +257,10 @@ class LiveRun:
         if not results:
             return None
         s = pipeline.run_summary(self.mcfg, self.run, results)
+        with self.lock:
+            cmp = {w: sorted(v) for w, v in sorted(self.cmp.items()) if v}
         return site.run_entry(dict(s, run=self.rs, render_version=self.part["rv"], partial=True,
-                                   final_step=self.final_step))
+                                   final_step=self.final_step, cmp=cmp or None))
 
     def maybe_publish(self, force: bool = False):
         with self.pub_lock:                              # upload threads and the main thread
@@ -248,12 +270,16 @@ class LiveRun:
         now = time.monotonic()
         with self.lock:
             new = set(self.done) - self.published
-        if not new or (not force and self.last_pub is not None and now - self.last_pub < self.every):
+        if not (new or self.cmp_dirty) or (not force and self.last_pub is not None and now - self.last_pub < self.every):
             return
         e = self.entry()
+        if e is None:
+            return
         with self.lock:
             self.part["done"] = dict(self.done)
+            self.part["cmp"] = {w: sorted(v) for w, v in self.cmp.items()}
             self.published |= set(self.done)
+            self.cmp_dirty = False
         raw = json.dumps(self.part).encode()
         self.st.put_bytes(self.key, raw, "no-cache")
         with self.lock:
