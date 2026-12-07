@@ -191,8 +191,8 @@ def main():
                         from render import config as _c, ens as _e, kimgraph as _k
                         g = {"a": _np.array(v).reshape(int(it["ydim"]), int(it["xdim"])), "x0": float(it["x0"]),
                              "y0": float(it["y0"]), "grid": float(it.get("gridKm", 1.0))}
-                        pt = next(q for q in _e.graph_points(_c.load()) if q["id"] == "cheongju")
-                        rec["value_stats"]["cheongju"] = _k.kiml_at(g, pt["lat"], pt["lon"])
+                        rec["value_stats"]["cities"] = {q["id"]: _k.kiml_at(g, q["lat"], q["lon"])
+                                                        for q in _e.graph_points(_c.load())}
                     except Exception as e:  # noqa: BLE001
                         rec["value_stats"]["cheongju"] = repr(e)
                 except Exception as e:  # noqa: BLE001
