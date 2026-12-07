@@ -48,7 +48,7 @@ def process_order(cfg) -> list[str]:
 
 GROUPS = ("all", "ecmwf", "kim")
 # Each group's request counter in _ops/ (store.month): the jobs never write the same counter file.
-COUNTERS = {"all": "", "ecmwf": "", "kim": "kim-", "dfs": "dfs-", "clim": "clim-", "radar": "radar-", "tcomp": "tcomp-"}
+COUNTERS = {"all": "", "ecmwf": "", "kim": "kim-", "dfs": "dfs-", "clim": "clim-", "radar": "radar-", "tcomp": "tcomp-", "kimgraph": "tcomp-"}
 
 
 def group_models(cfg, group: str) -> list[str]:
@@ -338,9 +338,12 @@ def cmd_poll(args, cfg):
     cycles = recent_cycles(cfg["site"]["lookback_runs"])
     complete, sources = {}, {}
     kma_usage = kim.load_usage(st)             # shared by the KIM models: one daily API Hub budget
-    other = st.get_json(f"_ops/kmadfs-{kma_usage['day']}.json") or {}      # the 예보 job's own count (forecast.yml)
-    if other.get("day") == kma_usage["day"]:
-        kma_usage["other_calls"], kma_usage["other_bytes"] = other.get("calls", 0), other.get("bytes", 0)
+    kma_usage["other_calls"] = kma_usage["other_bytes"] = 0
+    for k in ("kmadfs", "kmagraph"):            # the 예보 job (forecast.yml) and the KIM graphs (tcomp.yml)
+        other = st.get_json(f"_ops/{k}-{kma_usage['day']}.json") or {}
+        if other.get("day") == kma_usage["day"]:
+            kma_usage["other_calls"] += other.get("calls", 0)
+            kma_usage["other_bytes"] += other.get("bytes", 0)
     kma_calls0 = kma_usage["calls"]
     probe_notes = []
     clim = None
@@ -578,13 +581,26 @@ def cmd_radar_now(args, cfg):
 
 
 def cmd_tcomp(args, cfg):
-    """기온 비교: ASOS hourly obs (tcomp/obs.json) and the ENS 2 m T graphs of new runs (tcomp/index.json)."""
+    """Observed 2 m T for the 그래프 tab (tcomp/obs.json)."""
     from . import tcomp
     st = store_mod.open_store(cfg, args.store)
     use_own_counter(st, "tcomp")
-    lines = ["## 기온 비교 (ENS 2 m T vs ASOS)", ""]
+    lines = ["## 관측 기온 (ASOS, 그래프 tab)", ""]
     try:
         lines += tcomp.run(cfg, st)
+    finally:
+        st.save_ops()
+        _summary("\n".join(lines))
+
+
+def cmd_kimgraph(args, cfg):
+    """그래프 tab: KIMG / KIML meteograms of new runs (graphs/)."""
+    from . import kimgraph
+    st = store_mod.open_store(cfg, args.store)
+    use_own_counter(st, "kimgraph")
+    lines = ["## KIMG / KIML graphs", ""]
+    try:
+        lines += kimgraph.run(cfg, st)
     finally:
         st.save_ops()
         _summary("\n".join(lines))
@@ -647,7 +663,9 @@ def main(argv=None):
     p.add_argument("--store", default="r2", help="r2 (credentials from env) or local:<dir>")
     p = sub.add_parser("radar-now", help="강수 비교: the newest 1 h / 3 h radar accumulation (compare/now.json)")
     p.add_argument("--store", default="r2", help="r2 (credentials from env) or local:<dir>")
-    p = sub.add_parser("tcomp", help="기온 비교: ASOS obs + ENS 2 m T graphs (tcomp/)")
+    p = sub.add_parser("tcomp", help="observed 2 m T for the 그래프 tab (tcomp/obs.json)")
+    p.add_argument("--store", default="r2", help="r2 (credentials from env) or local:<dir>")
+    p = sub.add_parser("kimgraph", help="그래프 tab: KIMG / KIML meteograms (graphs/)")
     p.add_argument("--store", default="r2", help="r2 (credentials from env) or local:<dir>")
     p = sub.add_parser("clim", help="climate lines for the ENS graphs (ERA5 climatology + KMA normals), once")
     p.add_argument("--store", default="r2", help="r2 (credentials from env) or local:<dir>")
@@ -655,7 +673,7 @@ def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     cfg = config.load(args.config)
     {"poll": cmd_poll, "render-run": cmd_render_run, "latest": cmd_latest, "dfs": cmd_dfs, "compare": cmd_compare,
-     "radar-now": cmd_radar_now, "tcomp": cmd_tcomp, "clim": cmd_clim}[args.cmd](args, cfg)
+     "radar-now": cmd_radar_now, "tcomp": cmd_tcomp, "kimgraph": cmd_kimgraph, "clim": cmd_clim}[args.cmd](args, cfg)
 
 
 if __name__ == "__main__":

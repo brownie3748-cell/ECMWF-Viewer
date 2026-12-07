@@ -177,7 +177,7 @@ def main():
             head = out.read_bytes()[:2048]
             rec["kind"] = _kind(head)
             if rec["kind"] in ("JSON", "XML/HTML", "other"):
-                rec["head_text"] = _mask(head[:600].decode("utf-8", "replace"), key)
+                rec["head_text"] = _mask(out.read_bytes()[:6000].decode("utf-8", "replace"), key)   # text APIs: room for help=1 variable lists
             if rec["kind"] == "GRIB":
                 msgs, grid = _grib_summary(out)
                 rec["messages"] = len(msgs)

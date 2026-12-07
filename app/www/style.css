@@ -72,7 +72,7 @@ button, select, input { font: inherit; color: inherit; }
 .model.on { background: var(--accent); color: var(--accent-ink); }
 .model:disabled { opacity: .35; cursor: default; border-style: dashed; }
 .model.other:not(.on) { border-style: dashed; }
-.ens-models .model { flex: 0 1 50%; }
+.ens-models .model { flex: 1 1 0; }
 .cmp-models .model { flex: 1 1 0; }
 /* main tabs 차트 | 앙상블 | 강수 비교 (owner 2026-11-28: one segmented bar, as in the OBSERVE mobile app) */
 .main-tabs { display: flex; gap: 4px; margin: 8px var(--gap) 0; padding: 4px; background: var(--soft);
@@ -81,13 +81,15 @@ button, select, input { font: inherit; color: inherit; }
   padding: 8px 0; border-radius: 12px; font-size: .98rem; font-weight: 700; cursor: pointer; }
 .main-tabs button.on { background: var(--accent); border-color: var(--accent-strong); color: var(--accent-ink); }
 .main-tabs button:disabled { opacity: .35; cursor: default; }
-/* ENS model: the name as plain text, then a two-part button 기온 | 강수 */
-.model-split { flex: 1 1 50%; min-width: 0; display: flex; align-items: stretch; }
-.model-split .ms-name { align-self: center; padding: 0 5px 0 2px; font-size: .74rem; font-weight: 700;
+/* 그래프 tab: one row per element (기온 / 강수) as plain text, then a segmented button per model */
+.model-split { flex: 1 1 100%; min-width: 0; display: flex; align-items: stretch; }
+.model-split .ms-name { align-self: center; flex: 0 0 2.6em; padding: 0 5px 0 2px; font-size: .78rem; font-weight: 700;
   color: var(--accent-strong); white-space: nowrap; }
 .ens-models .model-split .model.seg { flex: 1 1 0; border-radius: 0; }
 .ens-models .model-split .model.seg:first-of-type { border-radius: 10px 0 0 10px; }
-.ens-models .model-split .model.seg:last-of-type { border-radius: 0 10px 10px 0; border-left-width: 0; }
+.ens-models .model-split .model.seg:last-of-type { border-radius: 0 10px 10px 0; }
+.ens-models .model-split .model.seg + .model.seg { border-left-width: 0; }
+.ens-models { flex-direction: column; gap: 6px; }
 .chip[hidden], .models[hidden], .ens-models[hidden], .cmp-models[hidden], #controls[hidden], #slider[hidden], #steps-card[hidden], #toggles[hidden] { display: none; }
 
 main { padding: 2px var(--gap) 24px; }

@@ -56,6 +56,50 @@ def _tp_mm(v, units: str = "m"):
     raise RuntimeError(f"tp in unexpected units {units!r}")
 
 
+# Deterministic graphs (KIMG / KIML, owner 2026-12-07; render/kimgraph.py): point series of the ENS meteogram cities,
+# drawn with plume() as one line per panel. Series keys and units as in the ENS series.
+def graph_points(cfg: dict) -> list[dict]:
+    """The ENS meteogram cities (tcomp.cities_from's ens.points), from any model's config."""
+    m = next(x for x in cfg["models"] if x["id"] == cfg["tcomp"]["cities_from"])
+    return m["override"]["ens"]["points"]
+
+
+def graph_cfg(cfg: dict, model_label: str) -> dict:
+    """cfg with the meteogram settings (titles, reference lines) of the ENS model the cities come from."""
+    m = next(x for x in cfg["models"] if x["id"] == cfg["tcomp"]["cities_from"])
+    return dict(cfg, ens=dict(m["override"]["ens"]), style=dict(cfg["style"], model_label=model_label))
+
+
+def render_det(cfg: dict, run: dt.datetime, series: dict, model_label: str, credit: str, clim: dict | None,
+               outdir: pathlib.Path) -> dict:
+    """series {city: {step: {key: value}}} -> <chart>_<city>.<ext> in outdir for every chart with data.
+    Returns {"charts": [ids], "geom": {id: geom}, "bytes": n}."""
+    g_cfg = graph_cfg(cfg, model_label)
+    g_cfg["style"]["credit"] = credit
+    out = cfg["output"]
+    ext = encode.EXT[out["format"]]
+    charts, geoms, nbytes = [], {}, 0
+    for p in graph_points(cfg):
+        sc = series.get(p["id"]) or {}
+        if not sc:
+            continue
+        ps = derived({s: {k: {0: v} for k, v in row.items()} for s, row in sc.items()})
+        pc = {k: v for k in ("era5", "kma") if (v := (clim or {}).get(k, {}).get("points", {}).get(p["id"]))} or None
+        for chart in CHARTS:
+            cid = f"{chart}_{p['id']}"
+            g: dict = {}
+            try:
+                png = plume(g_cfg, run, ps, p["name"], chart, pc, g)
+            except ValueError:                         # no field for any panel of this chart
+                continue
+            data = encode.encode(png, out["format"], out["png8_colors"], out["webp_quality"])
+            (outdir / f"{cid}.{ext}").write_bytes(data)
+            charts.append(cid)
+            geoms[cid] = g
+            nbytes += len(data)
+    return {"charts": charts, "geom": geoms, "bytes": nbytes, "ext": ext}
+
+
 def derived(series: dict) -> dict:
     """series + te850 / te925 (K, Bolton) and pr6 (mm in the 6 h ending at the step, only at steps that are a
     multiple of 6 h with the step 6 h earlier present; small negative packing noise clipped to 0)."""
@@ -213,13 +257,16 @@ def plume(cfg: dict, run: dt.datetime, series: dict, name: str, chart: str = "pl
         members = sorted({m for s in ks for m in series[s][key]})
         a = np.array([[series[s][key].get(m, np.nan) for s in ks] for m in members])
         pf = a[[i for i, m in enumerate(members) if m != 0]]
-        for row in pf:
-            ax.plot(x, row, color="#9a9a9a", lw=0.5, alpha=0.6)
-        ax.fill_between(x, np.nanpercentile(pf, 10, axis=0), np.nanpercentile(pf, 90, axis=0),
-                        color="#7fb3e6", alpha=0.35, lw=0, label="10-90 %")
-        if 0 in members:
-            ax.plot(x, a[members.index(0)], color="#1f5fbf", lw=1.4, label="control")
-        ax.plot(x, np.nanmean(pf, axis=0), color="k", lw=2.0, label="mean")
+        if members == [0]:                            # deterministic model (KIM graphs, 2026-12-07): one line
+            ax.plot(x, a[0], color="k", lw=2.0, label="forecast")
+        else:
+            for row in pf:
+                ax.plot(x, row, color="#9a9a9a", lw=0.5, alpha=0.6)
+            ax.fill_between(x, np.nanpercentile(pf, 10, axis=0), np.nanpercentile(pf, 90, axis=0),
+                            color="#7fb3e6", alpha=0.35, lw=0, label="10-90 %")
+            if 0 in members:
+                ax.plot(x, a[members.index(0)], color="#1f5fbf", lw=1.4, label="control")
+            ax.plot(x, np.nanmean(pf, axis=0), color="k", lw=2.0, label="mean")
         if clim and key in ("z500", "t850"):              # ERA5 1990-2019 at the valid times
             cv = clim_mod.era5_at(clim, key, [run + dt.timedelta(hours=s) for s in ks])
             if cv:
@@ -243,6 +290,8 @@ def plume(cfg: dict, run: dt.datetime, series: dict, name: str, chart: str = "pl
         if key == "pr6":
             ax.set_ylim(0, max(1.0, ax.get_ylim()[1]))           # dry runs: a 0-1 mm axis, not a flat line at 0
         lo, hi = ax.get_ylim()                 # reference lines only where the data already reaches
+        if key == "t2m":                       # room for the app's observed line (owner 2026-12-07: not cut off)
+            lo, hi = lo - 4.0, hi + 4.0
         for ref, alpha, *col in e.get("ref_lines", {}).get(key, []):
             if lo <= ref <= hi:
                 ax.axhline(ref, color=col[0] if col else "#e00000", lw=0.9, ls="--", alpha=alpha)
@@ -257,7 +306,9 @@ def plume(cfg: dict, run: dt.datetime, series: dict, name: str, chart: str = "pl
     mem = {m for s in st for m in series[s].get(panels[0][0], {})}
     n = len(mem - {0})
     ctl = " + control" if 0 in mem else ""
-    fig.suptitle(f"{e[title_key].format(name=name)}   {n} members{ctl}\n"
+    head = (f"{name} " + ", ".join(lbl for _, lbl in panels) + "   deterministic" if mem == {0}
+            else f"{e[title_key].format(name=name)}   {n} members{ctl}")
+    fig.suptitle(f"{head}\n"
                  f"{cfg['style']['model_label']}   run {run:%Y-%m-%d %H}UTC ({run + kst:%m-%d %H}KST)", fontsize=11)
     credit = cfg["style"]["credit"] + ("\n" + cfg["clim"]["credit"] if clim_drawn else "")
     fig.text(0.01, 0.005, credit, fontsize=6.5, color="#555", linespacing=1.3)

@@ -6,7 +6,7 @@ Layout in the store (R2 bucket or local directory):
     <model>/<run>/<chart>_<step>.png images (.webp for runs whose entry has ext = webp)
     <model>/<run>/meta.json          written after the run's images (= run complete)
     <model>/<run>/partial.json       steps of a run still being rendered (its entry has partial = true)
-    _ops/<YYYY-MM>.json              request counter for the monthly budget
+    _ops/<YYYY-MM-DD>.json           request counter per R2 billing period (starts on storage.billing_day)
 """
 
 from __future__ import annotations
