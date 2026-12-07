@@ -178,6 +178,16 @@ def main():
             rec["kind"] = _kind(head)
             if rec["kind"] in ("JSON", "XML/HTML", "other"):
                 rec["head_text"] = _mask(out.read_bytes()[:6000].decode("utf-8", "replace"), key)   # text APIs: room for help=1 variable lists
+            if rec["kind"] == "JSON":                    # KIML grids: value statistics (max, share above 0)
+                try:
+                    import json as _json
+                    it = _json.loads(out.read_bytes())["response"]["body"]["items"]["item"][0]
+                    v = [float(x) for x in it["value"].split(",")]
+                    rec["value_stats"] = {"n": len(v), "min": min(v), "max": max(v), "gt0": sum(x > 0 for x in v),
+                                          "unit": it.get("unit"), "fcstTime": it.get("fcstTime"),
+                                          "keys": sorted(it)}
+                except Exception as e:  # noqa: BLE001
+                    rec["value_stats"] = repr(e)
             if rec["kind"] == "GRIB":
                 msgs, grid = _grib_summary(out)
                 rec["messages"] = len(msgs)
@@ -199,6 +209,8 @@ def main():
                             rec["fields"][:40])]
         if rec.get("head_text"):
             md += [f"### Request {i}: first bytes", "```", rec["head_text"], "```"]
+        if rec.get("value_stats"):
+            md.append(f"Request {i} value stats: `{rec['value_stats']}`")
         if rec.get("content_disposition"):
             md.append(f"Request {i} Content-Disposition: `{rec['content_disposition']}`")
     save("m8", data, "\n".join(md) + "\n")
