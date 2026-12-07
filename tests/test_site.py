@@ -47,7 +47,7 @@ class Steps(unittest.TestCase):
 
 class Models(unittest.TestCase):
     def test_model_ids(self):
-        self.assertEqual(config.model_ids(CFG), ["ifs", "ifs01", "aifs", "aifsens", "ifsens", "kimr"])
+        self.assertEqual(config.model_ids(CFG), ["ifs", "aifs", "aifsens", "ifsens", "kimr"])   # ifs01 off 2026-12-07
 
     def test_chart_lists(self):
         ifs = config.for_model(CFG, "ifs")
@@ -152,14 +152,17 @@ class Storage(unittest.TestCase):
 
 class Plan(unittest.TestCase):
     def test_plan_newest_first_all_models_and_prune(self):
+        import copy
+        cfg = copy.deepcopy(CFG)                     # with IFS 0.1 enabled (off in the config since 2026-12-07)
+        next(m for m in cfg["models"] if m["id"] == "ifs01")["enabled"] = True
         complete = {m: [C("2026111506"), C("2026111500")] for m in ("ifs", "ifs01", "aifs")}
         rv = CFG["site"]["render_version"]
         have = {"ifs": {"2026111500": {"run": "2026111500", "rv": rv},
                         "2026111418": {"run": "2026111418", "rv": rv}},
                 "aifs": {"2026111500": {"run": "2026111500", "rv": rv - 1}},
                 "old": {"2026111400": {"run": "2026111400", "rv": rv}}}
-        todo, remove = _poll_plan(CFG, have, complete, rv)
-        self.assertEqual(_poll_plan(CFG, have, complete, {"ifs": rv, "ifs01": rv, "aifs": rv - 1})[0][-1:],
+        todo, remove = _poll_plan(cfg, have, complete, rv)
+        self.assertEqual(_poll_plan(cfg, have, complete, {"ifs": rv, "ifs01": rv, "aifs": rv - 1})[0][-1:],
                          [(C("2026111500"), "ifs01")])       # per-model version: aifs rv-1 is current
         self.assertEqual([(f"{c:%Y%m%d%H}", m) for c, m in todo],
                          [("2026111506", "ifs"), ("2026111506", "aifs"), ("2026111506", "ifs01"),
@@ -190,7 +193,7 @@ class Manifest(unittest.TestCase):
                             for r in ("2026111506", "2026111500")}}
             m = site.write_manifest(CFG, st, runs)
             self.assertEqual(m["schema_version"], 2)
-            self.assertEqual([x["id"] for x in m["models"]], ["ifs", "ifs01", "aifs", "aifsens", "ifsens", "kimr"])   # kimz gone 2026-11-24
+            self.assertEqual([x["id"] for x in m["models"]], ["ifs", "aifs", "aifsens", "ifsens", "kimr"])   # ifs01 off 2026-12-07   # kimz gone 2026-11-24
             ifs = m["models"][0]
             self.assertEqual([r["run"] for r in ifs["runs"]], ["2026111500", "2026111506"])   # oldest first
             self.assertEqual(ifs["latest"], "2026111506")
