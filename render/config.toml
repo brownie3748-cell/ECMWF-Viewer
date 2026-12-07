@@ -621,14 +621,8 @@ param = ["gh", "t", "u", "v", "r"]
 levtype = "pl"
 levelist = [500, 300, 200]
 param = ["gh", "t", "u", "v"]
-[models.override.graph]
-enabled = true                            # 그래프 tab: deterministic meteograms of the ENS cities (owner 2026-12-07)
 [models.override.kma]
 group = "KIMG"
-# 2 m T only for the meteograms (KIMG maps have no 2 m T): a Korea-sized cut per main step, about 1/40 of a map
-# field (estimated), stored as 2t_pts so the map charts never see a partial field
-point_params = ["2t"]
-point_box = [124, 32, 131, 39]
 box = [101, 22, 151, 53]                  # lon1, lat1, lon2, lat2: the Lambert map's lat/lon box + 3 deg
 wide_box_gh500 = [100, 5, 180, 50]        # gh500 also covers the WPSH search box (120-180E)
 probe_box = [126, 37, 127, 38]            # completeness probe: a tiny MSLP cut of the last step
@@ -638,7 +632,7 @@ assume_complete_after_h = 12              # older runs are complete: no probe re
 parallel = 2                              # 4 parallel requests got 504 Gateway Time-out (CI); M8 serial requests were fine
 est_bytes_per_field = 800_000             # measured 1.56 MB for 100-180E x 10-55N; the map box is about 0.43 of it
 grid = { lat_min = 5.0416667, lat_max = 53.0416667, lon_min = 100.0, lon_max = 180.0, step = 0.0833333 }
-vars = { gh = "hgt", t = "T", u = "u", v = "v", q = "q", r = "rh", msl = "psl", sp = "ps", tp = "prec_acc", "2t" = "t2m" }
+vars = { gh = "hgt", t = "T", u = "u", v = "v", q = "q", r = "rh", msl = "psl", sp = "ps", tp = "prec_acc" }
 [models.override.domains.default]
 barb_every = 24
 vector_every = 9
@@ -697,8 +691,6 @@ colors = ["#3a9be6", "#1f6fd6", "#66dd4a", "#3cc23c", "#1f9a1f", "#0b6e12", "#f5
 [models.override.site]
 max_missing_steps = 4                     # a few steps the hub keeps refusing do not throw away a 90-minute run
 retention_runs = 4                        # 2 days: the daily KMA quota fits about 2 KIM regional runs, so no long backfill
-[models.override.graph]
-enabled = true                            # 그래프 tab: deterministic meteograms of the ENS cities (owner 2026-12-07)
 [models.override.kma]
 group = "KIMR"
 # Owner 2026-11-24: Korea map only (the wide KIM charts and the separate zoom button are gone), so only a lon/lat
@@ -808,6 +800,34 @@ max_hours_per_run = 48              # first run: backfill in steps
 time_budget_min = 15
 timeout_s = 90
 retries = 4
+
+[kimgraph]
+# 그래프 tab: KIMG (8 km) / KIML deterministic meteograms (render/kimgraph.py, hourly in tcomp.yml; owner 2026-12-07).
+# Only the graph fields are fetched: KIMG a small box per field and step, KIML one Korea grid per element and hour.
+prefix = "graphs/"
+keep_runs = 4
+parallel = 3
+timeout_s = 90
+retries = 4
+[kimgraph.kimg]
+label = "KIMG"
+model_label = "KIM global 8km (NE57)"
+credit = "Source: KMA API Hub, KIM global model (KOGL Type 1, Korea Meteorological Administration). Modified: point values extracted and plotted."
+run_hours = [0, 12]
+min_age_h = 4                       # as the KIM maps (kimg.kma.min_age_h); a 1 kB probe of the last step decides
+steps = [0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36, 39, 42, 45, 48, 51, 54, 57, 60, 63, 66, 69, 72, 75, 78, 81, 84, 87, 90, 93, 96, 99, 102, 105, 108, 111, 114, 117, 120, 123, 126, 129, 132, 135, 138, 141, 144, 150, 156, 162, 168, 174, 180, 186, 192, 198, 204, 210, 216, 222, 228, 234, 240]
+est_calls = 460                     # 65 steps x 7 fields + probe
+est_bytes = 20_000_000              # ~30 kB per box (estimated from the M8 Korea box: 86 kB for 88 x 74)
+[kimgraph.kiml]
+label = "KIML"
+model_label = "KIM local 1km (LDAPS UNIS)"
+credit = "Source: KMA API Hub, KIM local model single-level grids (KOGL Type 1, Korea Meteorological Administration). Modified: point values extracted and plotted."
+run_hours = [0]                     # once a day: ~140 MB per run (estimated) next to KIM's ~4.2 GB of the 4.5 GB a day
+min_age_h = 5
+max_lead_h = 48
+temp_every_h = 3
+est_calls = 65                      # temp every 3 h (17) + rain every hour (48)
+est_bytes = 150_000_000             # ~2.0-2.4 MB per grid (measured M8 2026-12-07)
 
 [compare.forecast]
 # KMA forecast rainfall as grid numbers (owner's API Hub URLs, 2026-11-28; measured M10 round 2): 단기 PCP / 초단기 RN1,

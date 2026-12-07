@@ -172,12 +172,8 @@ def render_step(run_s: str, step: int, grib_path: str, tp_prev_path: str | None,
         if p:
             pathlib.Path(p).unlink(missing_ok=True)
     wpsh = [round(res["H"]), round(res["line_gpm"])] if res.get("drawn") else None
-    out = {"step": step, "seconds": time.monotonic() - t0, "bytes": sum(sizes.values()),
-           "images": len(sizes), "wpsh": wpsh, "charts": sorted(sizes)}
-    if (cfg.get("graph") or {}).get("enabled"):          # 그래프 tab: the cities' values, kept with the step result
-        from . import ens                                # (stored for resumed KIM runs as well)
-        out["pts"] = ens.point_values(F, ens.graph_points(cfg))
-    return out
+    return {"step": step, "seconds": time.monotonic() - t0, "bytes": sum(sizes.values()),
+            "images": len(sizes), "wpsh": wpsh, "charts": sorted(sizes)}
 
 
 def run_summary(cfg: dict, run: dt.datetime, results: list[dict]) -> dict:
@@ -322,15 +318,6 @@ def render_run(cfg: dict, sources, run: dt.datetime, site: pathlib.Path, work: p
         "wall_seconds": round(time.monotonic() - t0, 1),
         "render_seconds_sum": round(sum(r["seconds"] for r in results), 1),
     })
-    if (cfg.get("graph") or {}).get("enabled"):          # 그래프 tab: deterministic meteograms (2026-12-07)
-        from . import ens
-        try:
-            gr = ens.render_graphs(cfg, run, results, rdir, cfg["graph"].get("clim"))
-            meta.update(graphs=gr["graphs"], graph_geom=gr["graph_geom"])
-            meta["images"] += len(gr["graphs"])
-            meta["bytes"] += gr["bytes"]
-        except Exception as e:  # noqa: BLE001        # never fails the run (KIM: a lost run costs quota)
-            log.warning("%s %s: graphs skipped (%r)", model, run_s, e)
     if cmp:                                              # 강수 비교 maps (cmp<window>_<step>), app 0.13
         meta["cmp"] = cmp["cmp"]
         meta["images"] += cmp["images"]

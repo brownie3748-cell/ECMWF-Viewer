@@ -457,26 +457,28 @@ async function addCompareModels(m) {
   }
 }
 
-// ------------------------------------------------------------------ 그래프 tab: map models' meteograms
-// KIM runs carry deterministic meteograms (run.graphs, run.graph_geom; owner 2026-12-07). Each such model gets a
-// graph-only model here (id <model>_g) that reads the images of its data model, so it sits next to the ENS models.
-function addGraphModels(m) {
-  const titles = Object.fromEntries(m.models.flatMap((x) => x.charts).filter((c) => c.domain === "graph").map((c) => [c.id, c.title]));
-  const out = [];
-  for (const mod of m.models) {
-    if (isEns(mod) || mod.kind || mod.data_model) continue;     // not 예보 / 강수 비교 / zoom models
-    const runs = mod.runs.filter((r) => r.graphs && r.graphs.length && !r.partial).map((r) => ({
-      run: r.run, steps: [0], wpsh: null, ext: r.ext, charts: r.graphs, geom: r.graph_geom || {},
-      end_step: Math.max(0, ...r.steps, ...(r.hourly_steps || [])),
-    }));
-    if (!runs.length) continue;
-    const ids = [...new Set(runs.flatMap((r) => r.charts))];
+// ------------------------------------------------------------------ 그래프 tab: KIMG / KIML meteograms
+// graphs/index.json (tcomp.yml, hourly; owner 2026-12-07): per model its runs' graphs (one image per run, city and
+// 기온 / 강수) and their plot areas (geom), shown next to the ENS models with the same play bar and observed line.
+function buildGraphModels(idx) {
+  if (!idx || !idx.models) return [];
+  const titles = Object.fromEntries(state.m.models.flatMap((x) => x.charts).filter((c) => c.domain === "graph").map((c) => [c.id, c.title]));
+  return idx.models.filter((m) => m.runs.length).map((m) => {
+    const ids = [...new Set(m.runs.flatMap((r) => r.charts))];
     const order = CHIPS.map(([id]) => id).filter((id) => ids.includes(id));
-    out.push({ id: mod.id + "_g", data_model: mod.id, label: mod.label, attribution: mod.attribution, latest: null,
+    return {
+      id: "g_" + m.id, label: m.label, latest: null, attribution: "기상청 API허브 KIM (공공누리 제1유형)",
       charts: order.concat(ids.filter((id) => !order.includes(id))).map((id) => ({ id, title: titles[id] || id, domain: "graph" })),
-      runs });
-  }
-  m.models.push(...out);
+      runs: m.runs.map((r) => ({                    // oldest first, as in the manifest
+        run: r.run, steps: [0], wpsh: null, ext: r.ext, charts: r.charts, geom: r.geom, end_step: r.end_step,
+        urls: Object.fromEntries(r.charts.map((c) => [c, { 0: `${state.base}graphs/${m.id}/${r.run}/${c}.${r.ext}` }])),
+      })),
+    };
+  });
+}
+async function addGraphModels(m) {
+  state.graphModels = buildGraphModels(await fetchJson("graphs/index.json"));
+  m.models.push(...state.graphModels);
 }
 
 // ------------------------------------------------------------------ observed 2 m T on the 그래프 meteograms
@@ -559,8 +561,8 @@ async function init(keepView, toLatest) {
     const prevValid = state.m && prev ? addH(parseRun(prev), state.step) : null;
     state.m = await loadManifest();
     await addForecastModel(state.m);
-    addGraphModels(state.m);
     await addCompareModels(state.m);
+    await addGraphModels(state.m);
     await loadObs();
     $("notice-link").href = state.base + "NOTICE.txt";
     buildModels();
@@ -581,10 +583,10 @@ async function refreshLive() {
   try {
     const m = await loadManifest();
     if (m.generated_utc === state.m.generated_utc) return;
-    addGraphModels(m);                          // KIM meteograms (그래프 tab), from this manifest
     const dfs = state.m.models.find((x) => x.kind === "dfs");
     if (dfs) m.models.push(dfs);                // 예보 has its own index (forecast.yml), kept as it is
     m.models.push(...buildCompareModels(m, state.cmpIndex, state.cmpNow));   // model maps of the new runs, same radar hours
+    m.models.push(...(state.graphModels || []));               // KIMG / KIML graphs: their own index (tcomp.yml)
     const prev = run() ? run().run : null;
     const prevValid = prev ? addH(parseRun(prev), state.step) : null;
     if (state.timer || $("compare-dlg").open) return;      // started while the manifest loaded
@@ -763,8 +765,9 @@ function buildModels() {
   $("models").innerHTML = "";
   $("ens-models").innerHTML = "";
   $("cmp-models").innerHTML = "";
+  ENS_GROUPS.forEach(([g, label]) => $("ens-models").appendChild(ensRow(g, label)));
   state.m.models.forEach((mod) => {
-    if (isEns(mod)) { $("ens-models").appendChild(ensButton(mod)); return; }
+    if (isEns(mod)) return;
     const nav = mod.kind === "cmp" ? $("cmp-models") : $("models");
     const b = document.createElement("button");
     b.className = "model";
@@ -806,17 +809,20 @@ function buildModels() {
 }
 
 // ENS model: one pill split in two halves, 기온 (plume_<city>) | 강수 (rain_<city>); the city is kept.
-function ensButton(mod) {
+// 그래프 tab (owner 2026-12-07): one row per element, 기온 / 강수, then a button per model (short names)
+const GRAPH_SHORT = { aifsens: "AIFS", ifsens: "ECMWF" };
+const graphShort = (mod) => GRAPH_SHORT[mod.id] || mod.label;
+function ensRow(g, label) {
   const box = document.createElement("div");
   box.className = "model-split";
   const name = document.createElement("span");
   name.className = "ms-name";
-  name.textContent = mod.label;
+  name.textContent = label;
   box.appendChild(name);
-  ENS_GROUPS.forEach(([g, label]) => {
+  state.m.models.filter(isEns).forEach((mod) => {
     const b = document.createElement("button");
     b.className = "model seg";
-    b.textContent = label;
+    b.textContent = graphShort(mod);
     b.dataset.id = mod.id;
     b.dataset.group = g;
     b.onclick = () => {
@@ -1123,14 +1129,14 @@ function render() {
   const ens = isEns(M());                     // meteogram: one image per run, the play bar moves through the runs
   ["controls", "slider", "steps-card"].forEach((id) => { $(id).hidden = false; });
   $("toggles").hidden = ens || M().kind === "cmp";      // no WPSH line
-  $("compare").hidden = ["dfs", "cmp"].includes(M().kind);   // 예보 / 강수 비교: nothing to compare
+  $("compare").hidden = ens || ["dfs", "cmp"].includes(M().kind);   // 그래프: the play bar steps through runs (owner 2026-12-07)
   $("compare").textContent = ens ? "과거 런 비교" : "과거 런 비교 (같은 시각)";
   // meteogram: the end of the forecast ("12/11(금) 3시까지"); older manifests without end_step: the run time
   $("valid-kst").textContent = ens && r.end_step != null ? `${fmtKst(addH(parseRun(r.run), r.end_step))}까지`
     : fmtKst(valid);
   const badge = ens ? null : shiftBadge(valid);      // 근무 표시: (주) / (야) / (휴) after the valid time
   if (badge) $("valid-kst").append(badge);
-  $("valid-sub").textContent = ens ? `${fmtUtc(valid)} 런 ${pos + 1}/${n} · ${M().label} ${chartLabel(state.chart)} ${ensGroupLabel(state.chart)} ${M().data_model ? "그래프" : "앙상블"}`
+  $("valid-sub").textContent = ens ? `${fmtUtc(valid)} 런 ${pos + 1}/${n} · ${M().label} ${chartLabel(state.chart)} ${ensGroupLabel(state.chart)} ${M().id.startsWith("g_") ? "그래프" : "앙상블"}`
       + (hasObs() ? ` · 빨간 선: 관측 ${obsUpTo()}` : "")
     : r.srcs ? `${chartLabel(state.chart)} · ${(r.srcs[state.chart] || {})[state.step] || ""}`
     : M().kind === "cmp" && state.step === r.nowStep ? `${nowRange(r.nowTm, +state.chart.slice(3))} ${chartLabel(state.chart)} 누적 · 레이더 최신 (10분마다)`

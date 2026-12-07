@@ -32,9 +32,6 @@ def run_entry(meta: dict) -> dict:
         e["charts"] = meta["charts"]                 # ENS: the graphs this run has (rain_* from 2026-11-27)
     if meta.get("geom"):
         e["geom"] = meta["geom"]                     # ENS: plot area per graph, for the app's time bands (app 0.18)
-    if meta.get("graphs"):
-        e["graphs"] = meta["graphs"]                 # map models' meteograms (그래프 tab, KIM 2026-12-07)
-        e["graph_geom"] = meta.get("graph_geom", {})
     if meta.get("cmp"):
         e["cmp"] = meta["cmp"]                       # 강수 비교 maps: {window h: [steps]} (2026-11-28; app 0.13)
     if meta.get("ext", "png") != "png":

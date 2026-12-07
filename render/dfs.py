@@ -173,6 +173,8 @@ def run(cfg: dict, st, now: dt.datetime | None = None, force: bool = False) -> l
         usage = {"day": day, "calls": 0, "bytes": 0}
     ku = st.get_json(f"_ops/kma-{day}.json") or {}                    # the KIM job's count today (kim.yml)
     kim_bytes = ku.get("bytes", 0) if ku.get("day") == day else 0
+    kg = st.get_json(f"_ops/kmagraph-{day}.json") or {}               # the KIM graphs (tcomp.yml)
+    kim_bytes += kg.get("bytes", 0) if kg.get("day") == day else 0
     man_key = d["prefix"] + "index.json"
     man = st.get_json(man_key) or {}
     products = man.get("products", {})
