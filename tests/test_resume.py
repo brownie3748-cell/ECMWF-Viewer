@@ -103,6 +103,24 @@ class Hook(unittest.TestCase):
             again.close(finished=True)
             self.assertIsNone(st.get_bytes("kimr/2026112200/_tp/3.npz"))
 
+    def test_compare_map_published_while_rendering(self):
+        """강수 비교 (2026-12-07): a map drawn mid-run is stored, listed in the partial run and kept on resume."""
+        with tempfile.TemporaryDirectory() as t:
+            t = pathlib.Path(t)
+            st = store_mod.LocalStore(CFG, t / "bucket")
+            usage = kim.new_usage()
+            h = _live(st, 10, {}, usage)
+            r, files = _step(t, 3)
+            h.resume()["on_step"](r, files)
+            m = t / "cmp1_003.png"
+            m.write_bytes(b"map")
+            h.resume()["on_cmp"]({"step": 3, "window": 1, "bytes": 3}, m)
+            h.close(finished=False)
+            self.assertEqual(st.get_bytes("kimr/2026112200/cmp1_003.png"), b"map")
+            entry = {x["id"]: x for x in st.get_json("index.json")["models"]}["kimr"]["runs"][0]
+            self.assertEqual((entry["partial"], entry["cmp"]), (True, {"1": [3]}))
+            self.assertEqual(_live(st, 10, {}, usage).resume()["cmp"], {"1": [3]})
+
     def test_steps_and_partial_go_to_the_store(self):
         with tempfile.TemporaryDirectory() as t:
             t = pathlib.Path(t)
