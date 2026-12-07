@@ -184,8 +184,17 @@ def main():
                     it = _json.loads(out.read_bytes())["response"]["body"]["items"]["item"][0]
                     v = [float(x) for x in it["value"].split(",")]
                     rec["value_stats"] = {"n": len(v), "min": min(v), "max": max(v), "gt0": sum(x > 0 for x in v),
-                                          "unit": it.get("unit"), "fcstTime": it.get("fcstTime"),
-                                          "keys": sorted(it)}
+                                          "median": sorted(v)[len(v) // 2], "unit": it.get("unit"),
+                                          "baseTime": it.get("baseTime"), "fcstTime": it.get("fcstTime")}
+                    try:                                  # Cheongju cell (KMA Lambert grid, as render.kimgraph)
+                        import numpy as _np
+                        from render import config as _c, ens as _e, kimgraph as _k
+                        g = {"a": _np.array(v).reshape(int(it["ydim"]), int(it["xdim"])), "x0": float(it["x0"]),
+                             "y0": float(it["y0"]), "grid": float(it.get("gridKm", 1.0))}
+                        pt = next(q for q in _e.graph_points(_c.load()) if q["id"] == "cheongju")
+                        rec["value_stats"]["cheongju"] = _k.kiml_at(g, pt["lat"], pt["lon"])
+                    except Exception as e:  # noqa: BLE001
+                        rec["value_stats"]["cheongju"] = repr(e)
                 except Exception as e:  # noqa: BLE001
                     rec["value_stats"] = repr(e)
             if rec["kind"] == "GRIB":
