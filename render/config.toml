@@ -777,6 +777,8 @@ radar_delay_min = 12                # the hour's accumulation is drawn from abou
 now_every_min = 10                  # 최신 frame (radar.yml, owner 2026-11-28): end times on 10-minute marks
 now_delay_min = 4                   # measured 2026-11-29: the HH:30 accumulation was there at HH:34; older times are
                                     # tried when the newest is not there yet (compare.radar_ready)
+now_keep_min = 360                  # 10-minute radar frames kept (owner 2026-12-16: show radar every 10 min, as soon as it is out)
+now_max_fetch = 6                   # older missing marks filled per run (a late tick catches up over a few runs)
 timeout_s = 40
 radar_title = "Radar {window}h Accumulated Precipitation (mm)"
 radar_label = "KMA Weather Radar Center"

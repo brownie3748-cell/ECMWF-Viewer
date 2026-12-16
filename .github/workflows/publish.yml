@@ -104,6 +104,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for wf in publish.yml kim.yml forecast.yml tcomp.yml; do
+          for wf in publish.yml kim.yml forecast.yml tcomp.yml radar.yml tick.yml; do
             gh api -X PUT "repos/${{ github.repository }}/actions/workflows/$wf/enable"
           done

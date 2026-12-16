@@ -99,6 +99,14 @@ function parseRun(s) {
   return new Date(Date.UTC(+s.slice(0, 4), +s.slice(4, 6) - 1, +s.slice(6, 8), +s.slice(8, 10)));
 }
 function addH(d, h) { return new Date(d.getTime() + h * 3600e3); }
+// A run's step unit: hours, except the radar "run" (강수 비교), whose steps are 10-minute marks (r.unitMs).
+const stepMs = (r) => (r && r.unitMs) || 3600e3;
+function kstTmDate(tm) {                 // "YYYYMMDDHHMM" (KST) -> Date
+  return new Date(Date.UTC(+tm.slice(0, 4), +tm.slice(4, 6) - 1, +tm.slice(6, 8), +tm.slice(8, 10) - 9, +tm.slice(10, 12)));
+}
+function nearestHour(d) {                // the model hour nearest a time (04:20 -> 04:00, 05:20 -> 05:00; :30 -> the later hour)
+  return new Date(Math.floor((d.getTime() + 1800e3) / 3600e3) * 3600e3);
+}
 function kstParts(d) {
   const k = addH(d, state.m ? state.m.kst_offset_h : 9);
   return { mo: k.getUTCMonth() + 1, d: k.getUTCDate(), h: k.getUTCHours(), wd: WEEKDAY[k.getUTCDay()] };
@@ -362,6 +370,10 @@ function nowRange(tm, w) {                                                 // KS
   const st = addH(end, -w);
   return `${st.getUTCHours()}:${String(st.getUTCMinutes()).padStart(2, "0")}~${nowHm(tm)}`;
 }
+function tmOf(d) {                                                         // Date -> KST "YYYYMMDDHHMM"
+  const k = addH(d, 9), z = (n) => String(n).padStart(2, "0");
+  return `${k.getUTCFullYear()}${z(k.getUTCMonth() + 1)}${z(k.getUTCDate())}${z(k.getUTCHours())}${z(k.getUTCMinutes())}`;
+}
 function utcKey(d) {
   return `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, "0")}${String(d.getUTCDate()).padStart(2, "0")}${String(d.getUTCHours()).padStart(2, "0")}`;
 }
@@ -388,17 +400,22 @@ function buildCompareModels(m, idx, now) {
     r.steps = [...new Set(Object.values(r.urls).flatMap((u) => Object.keys(u).map(Number)))].sort((a, b) => a - b);
     return r;
   };
-  // radar: one "run" starting at the first hour, a step per hour
+  // radar: one "run" starting at the first hour, a step per 10 minutes (hourly frames + the 10-minute series of
+  // compare/now.json, which wins at the same time); each frame keeps its real end time
   const r0 = kstKeyDate(idx.hours[0]);
-  const radar = { run: utcKey(r0), label: "레이더 관측", urls: {}, wpsh: null };
+  const radar = { run: utcKey(r0), label: "레이더 관측", urls: {}, wpsh: null, unitMs: 600e3 };
+  const rs = (d) => Math.round((d - r0) / 600e3);
   for (const [w, frames] of Object.entries(idx.radar || {})) {
     const u = (radar.urls["cmp" + w] = {});
-    for (const [h, path] of Object.entries(frames)) u[Math.round((kstKeyDate(h) - r0) / 3600e3)] = state.base + "compare/" + path;
+    for (const [h, path] of Object.entries(frames)) u[rs(kstKeyDate(h))] = state.base + "compare/" + path;
   }
-  if (cmpNowOk(idx, now)) {                // 최신: replaces its slot hour's frame
-    const s = Math.round((kstKeyDate(now.slot) - r0) / 3600e3);
-    for (const [w, path] of Object.entries(now.frames)) (radar.urls["cmp" + w] ||= {})[s] = state.base + "compare/" + path;
-    radar.nowStep = s;
+  if (cmpNowOk(idx, now)) {                // 최신: every 10-minute frame of the last hours, the newest one is "nowStep"
+    const series = now.series || Object.fromEntries(Object.entries(now.frames).map(([w, p]) => [w, { [now.tm]: p }]));
+    for (const [w, frames] of Object.entries(series)) {
+      const u = (radar.urls["cmp" + w] ||= {});
+      for (const [tm, path] of Object.entries(frames)) u[rs(kstTmDate(tm))] = state.base + "compare/" + path;
+    }
+    radar.nowStep = rs(kstTmDate(now.tm));
     radar.nowTm = now.tm;
   }
   model("radar", "레이더", idx.radar_credit, [finish(radar)]);
@@ -620,7 +637,7 @@ async function refreshCmpNow() {
 // 기온 비교 (2026-12-06) works the same way with one image per run: every run is a frame (rstep 0).
 // 강수 비교 models and the 그래프 meteograms (owner 2026-12-06): the play bar moves through the runs
 const cmpRunMode = () => isEns(M()) || (M().kind === "cmp" && M().id !== "cmp_radar");
-const rstep = (r, valid) => (isEns(M()) ? 0 : (valid - parseRun(r.run)) / 3600e3);
+const rstep = (r, valid) => (isEns(M()) ? 0 : (valid - parseRun(r.run)) / stepMs(r));
 function cmpFrames(valid) {                  // indices of the runs with an image for this valid time, oldest first
   const out = [];
   M().runs.forEach((r, i) => { if (stepsFor(r, state.chart).includes(rstep(r, valid))) out.push(i); });
@@ -638,7 +655,7 @@ function setRun(i, valid) {
 
 // True if run r has an image for exactly this valid time on the current chart.
 function hasValid(r, valid) {
-  return stepsFor(r, state.chart).includes((valid - parseRun(r.run)) / 3600e3);
+  return stepsFor(r, state.chart).includes((valid - parseRun(r.run)) / stepMs(r));
 }
 
 // Switch model, keeping the run (if that model has it) and the valid time as close as possible.
@@ -649,6 +666,8 @@ function selectModel(id, keepRun, keepValid, findValid) {
   const has = (x) => x && x.runs.length;
   let mod = state.m.models.find((x) => x.id === id);
   if (!has(mod)) mod = state.m.models.find((x) => x.id === state.m.default_model && has(x)) || state.m.models.find(has);
+  // radar frames end on 10-minute marks, the other sources on whole hours: show the hour nearest the radar time
+  if (keepValid && mod.id !== "cmp_radar") keepValid = nearestHour(keepValid);
   state.model = mod.id;
   localStorage.setItem("model", mod.id);
   localStorage.setItem("model_" + tabOf(mod), mod.id);
@@ -952,12 +971,12 @@ function updateChartPicker() {
   if (on) on.scrollIntoView({ inline: "nearest", block: "nearest" });
 }
 
-function currentValid() { return addH(parseRun(run().run), state.step); }
+function currentValid() { return new Date(parseRun(run().run).getTime() + state.step * stepMs(run())); }
 
 function setStepNear(valid) {
   const steps = stepsFor(run(), state.chart);
   if (!valid) { state.step = steps[0]; return; }
-  const want = (valid - parseRun(run().run)) / 3600e3;
+  const want = (valid - parseRun(run().run)) / stepMs(run());
   let best = steps[0];
   for (const s of steps) if (Math.abs(s - want) < Math.abs(best - want)) best = s;
   state.step = best;
@@ -1023,13 +1042,17 @@ function buildStepGrid() {
     b.className = "step";
     b.dataset.step = String(s);
     // 강수 비교: the hour (KST) the accumulation ends, e.g. "21시"; elsewhere the forecast hour (+h)
-    b.textContent = M().kind !== "cmp" ? String(s).padStart(3, "0")
-      : s === r.nowStep ? nowHm(r.nowTm) : `${addH(parseRun(r.run), s + 9).getUTCHours()}시`;
+    b.textContent = M().kind !== "cmp" ? String(s).padStart(3, "0") : cmpStepLabel(r, s);
     if (!avail.has(s)) { b.classList.add("na"); b.disabled = true; }
     b.onclick = () => { if (!b.disabled) { stop(); state.step = s; render(); } };
     grid.append(b);
   });
   updateStepGrid();
+}
+
+function cmpStepLabel(r, s) {              // 강수 비교 step box: the hour (KST) the accumulation ends, radar: "4:20" off the hour
+  const tm = tmOf(new Date(parseRun(r.run).getTime() + s * stepMs(r)));
+  return tm.slice(10) === "00" ? `${+tm.slice(8, 10)}시` : nowHm(tm);
 }
 
 function updateStepGrid() {
@@ -1158,7 +1181,7 @@ function render() {
   $("valid-sub").textContent = ens ? `${fmtUtc(valid)} 런 ${pos + 1}/${n} · ${M().label} ${chartLabel(state.chart)} ${ensGroupLabel(state.chart)} ${M().id.startsWith("g_") ? "그래프" : "앙상블"}`
       + (hasObs() ? ` · 빨간 선: 관측 ${obsUpTo()}` : "")
     : r.srcs ? `${chartLabel(state.chart)} · ${(r.srcs[state.chart] || {})[state.step] || ""}`
-    : M().kind === "cmp" && state.step === r.nowStep ? `${nowRange(r.nowTm, +state.chart.slice(3))} ${chartLabel(state.chart)} 누적 · 레이더 최신 (10분마다)`
+    : M().id === "cmp_radar" ? `${nowRange(tmOf(valid), +state.chart.slice(3))} ${chartLabel(state.chart)} 누적 · 레이더${state.step === r.nowStep ? " 최신" : ""} (10분마다)`
     : runMode ? `${chartLabel(state.chart)} 누적 · ${M().label} · ${r.label || runShort(r.run) + " 런"} (+${state.step}h) · 런 ${pos + 1}/${n}`
     : M().kind === "cmp" ? `${fmtUtc(valid)}까지 ${chartLabel(state.chart)} 누적 · ${M().label} · ${r.label || runShort(r.run) + " 런"}`
     : `${fmtUtc(valid)} · +${state.step}h · ${M().label} ${chartLabel(state.chart)}`

@@ -7,9 +7,10 @@
 - KMA forecast (단기 PCP / 초단기 RN1 grids from the API Hub): drawn on the same map in the same colours, per
   issuance and valid hour (see forecast_frames).
 
-- Radar 최신 (owner 2026-11-28): every 10 min (radar.yml, `python -m render radar-now`) the newest 1 h / 3 h
-  accumulation ending at the newest 10-minute radar time, in compare/now.json. The app shows it at the model hour
-  nearest its end (22:40-23:40 -> 24:00, 22:10-23:10 -> 23:00; :30 -> the later hour), see now_slot.
+- Radar 최신 (owner 2026-11-28, 12-16): every 10 min (radar.yml via tick.yml, `python -m render radar-now`) the 1 h / 3 h
+  accumulations ending on 10-minute marks, the last now_keep_min minutes, listed in compare/now.json ("series").
+  The app steps through them by their real end time; switching to a model shows the model hour nearest the
+  radar end (04:20-05:20 -> 05:00; :30 -> the later hour), see now_slot.
 
 Everything goes under compare/ with compare/index.json; `python -m render compare` (forecast.yml) keeps it current.
 Measured numbers are in docs/STAGE3.md.
@@ -162,40 +163,69 @@ def now_times(cfg: dict, now_kst: dt.datetime) -> list[dt.datetime]:
 
 
 def run_now(cfg: dict, st, now: dt.datetime | None = None) -> list[str]:
-    """The 최신 radar frames (1 h / 3 h to the newest 10-minute time the Radar Center has) and compare/now.json;
-    the previous 최신 frames are deleted."""
+    """The 최신 radar frames: 1 h / 3 h accumulations ending on 10-minute marks, the newest one the Radar Center has plus
+    any missing older marks of the last `now_keep_min` minutes (a late tick fills the gap), listed per window in
+    compare/now.json ("series"; "tm" / "frames" = the newest). Frames older than the window are deleted."""
     c = cfg["compare"]
     if not c.get("radar_enabled", False):
         return ["- radar 최신: radar off (compare.radar_enabled)"]
     now = now or kst_now()
     key = c["prefix"] + "now.json"
     prev = st.get_json(key) or {}
+    series = {str(w): dict((prev.get("series") or {}).get(str(w), {})) for w in c["windows"]}
+    if not prev.get("series") and prev.get("tm"):           # first run after the series format: keep the old frame
+        for w, path in (prev.get("frames") or {}).items():
+            series.setdefault(w, {})[prev["tm"]] = path
     session = requests.Session()
     t0 = time.monotonic()
     ext = encode.EXT[cfg["output"]["format"]]
-    for t in now_times(cfg, now):
+    cand = now_times(cfg, now)
+    top = max(series[str(c["windows"][0])], default="")
+    # window of marks to hold, newest candidate back now_keep_min
+    first = cand[0] - dt.timedelta(minutes=c["now_keep_min"])
+    marks = [cand[0] - dt.timedelta(minutes=c["now_every_min"] * i)
+             for i in range(c["now_keep_min"] // c["now_every_min"] + 1)]
+    todo = [t for t in marks if any(f"{t:%Y%m%d%H%M}" not in series[str(w)] for w in c["windows"])]
+    # newest: walk the candidates until the Radar Center has both windows; then fill older gaps (a few per run)
+    new, got, budget = 0, False, c.get("now_max_fetch", 4)
+    for t in todo:
+        if got:
+            if budget <= 0:
+                break
+            budget -= 1
         tm = f"{t:%Y%m%d%H%M}"
-        if tm <= prev.get("tm", ""):
-            return [f"- radar 최신: {prev.get('tm')} is still the newest ({time.monotonic() - t0:.0f} s)"]
-        pngs = {w: fetch_radar(cfg, t, w, session, tries=2) for w in c["windows"]}
-        if all(pngs.values()):
-            break
-    else:
-        return [f"- radar 최신: nothing newer than {prev.get('tm')} ({time.monotonic() - t0:.0f} s)"]
-    frames = {}
-    st.check_budget(len(pngs) + 2)
-    for w, png in pngs.items():
-        k = f"{c['prefix']}radar/now/{w}h_{tm}.{ext}"
-        st.put_bytes(k, radar_frame(cfg, png, t, w), cfg["storage"]["image_cache_control"])
-        frames[str(w)] = k.split("/", 1)[1]
-    doc = {"schema": 1, "generated_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-           "tz": "KST", "tm": tm, "slot": f"{now_slot(t):%Y%m%d%H}", "frames": frames}
+        pngs = {w: fetch_radar(cfg, t, w, session, tries=2) for w in c["windows"] if tm not in series[str(w)]}
+        if not got and not all(pngs.values()) and t in cand:
+            continue                                        # not out yet: the next older candidate
+        pngs = {w: png for w, png in pngs.items() if png}
+        if not pngs:
+            continue
+        st.check_budget(len(pngs) + 2)
+        for w, png in pngs.items():
+            k = f"{c['prefix']}radar/now/{w}h_{tm}.{ext}"
+            st.put_bytes(k, radar_frame(cfg, png, t, w), cfg["storage"]["image_cache_control"])
+            series[str(w)][tm] = k.split("/", 1)[1]
+            new += 1
+        got = True
+    if not new:
+        return [f"- radar 최신: {top or '-'} is still the newest ({time.monotonic() - t0:.0f} s)"]
+    cut = f"{first:%Y%m%d%H%M}"
+    old = []
+    for w in series:
+        for tm in [x for x in series[w] if x < cut]:
+            old.append(c["prefix"] + series[w].pop(tm))
+    wk = str(c["windows"][0])
+    newest = max(series[wk])
+    frames = {w: s[newest] for w, s in series.items() if newest in s}
+    t = dt.datetime.strptime(newest, "%Y%m%d%H%M")
+    doc = {"schema": 2, "generated_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+           "tz": "KST", "tm": newest, "slot": f"{now_slot(t):%Y%m%d%H}", "frames": frames,
+           "series": {w: dict(sorted(s.items())) for w, s in series.items()}}
     st.put_bytes(key, json.dumps(doc, separators=(",", ":")).encode(), "no-cache, max-age=0")
-    old = [c["prefix"] + p for p in prev.get("frames", {}).values() if p not in frames.values()]
     if old:
         st.delete_keys(old, {})
     lag = (now - t).total_seconds() / 60
-    return [f"- radar 최신: {t:%H:%M} KST (slot {now_slot(t):%H}시), {lag:.0f} min behind now, "
+    return [f"- radar 최신: {t:%H:%M} KST, {new} new frames, {len(old)} pruned, {lag:.0f} min behind now, "
             f"{time.monotonic() - t0:.0f} s (measured)"]
 
 

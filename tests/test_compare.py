@@ -81,12 +81,23 @@ class RadarNow(unittest.TestCase):
             doc = st.get_json("compare/now.json")
             self.assertEqual((doc["tm"], doc["slot"]), ("202611282310", "2026112823"))
             self.assertEqual(st.get_bytes("compare/" + doc["frames"]["3"]), b"2310-3")
-            lines = compare.run_now(cfg, st, dt.datetime(2026, 11, 28, 23, 26))     # nothing newer: no upload
-            self.assertIn("still the newest", lines[0])
-            compare.run_now(cfg, st, dt.datetime(2026, 11, 28, 23, 45))              # 23:40 -> 24시, old deleted
+            self.assertIn("202611282310", doc["series"]["1"])
+            n = len(doc["series"]["1"])
+            self.assertGreater(n, 1)                                  # older marks filled (not 23:20: missing)
+            self.assertNotIn("202611282320", doc["series"]["1"])
+            lines = compare.run_now(cfg, st, dt.datetime(2026, 11, 28, 23, 26), )     # nothing newer
+            doc2 = st.get_json("compare/now.json")
+            self.assertEqual(doc2["tm"], "202611282310")
+            compare.run_now(cfg, st, dt.datetime(2026, 11, 28, 23, 45))              # 23:40 is new, 23:10 kept
             doc = st.get_json("compare/now.json")
             self.assertEqual((doc["tm"], doc["slot"]), ("202611282340", "2026112900"))
-            self.assertIsNone(st.get_bytes("compare/radar/now/1h_202611282310." + doc["frames"]["1"].rsplit(".", 1)[1]))
+            self.assertIn("202611282310", doc["series"]["1"])
+            ext = doc["frames"]["1"].rsplit(".", 1)[1]
+            self.assertIsNotNone(st.get_bytes("compare/radar/now/1h_202611282310." + ext))
+            compare.run_now(cfg, st, dt.datetime(2026, 11, 29, 6, 5))                # window moved on: old frames pruned
+            doc = st.get_json("compare/now.json")
+            self.assertNotIn("202611282310", doc["series"]["1"])
+            self.assertIsNone(st.get_bytes("compare/radar/now/1h_202611282310." + ext))
 
 
 class ForecastGrid(unittest.TestCase):
