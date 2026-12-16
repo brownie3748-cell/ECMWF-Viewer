@@ -5,7 +5,7 @@ name: radar
 # Own concurrency group (forecast.yml can run for 30+ min). Main only. GitHub may start scheduled runs late.
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: "*/10 * * * *"   # fallback; tick.yml dispatches it every 10 min
   workflow_dispatch:
 
 permissions:

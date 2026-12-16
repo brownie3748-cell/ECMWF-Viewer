@@ -1,0 +1,55 @@
+name: tick
+
+# Dispatcher (owner 2026-12-16): GitHub's own cron barely fires (measured: radar.yml's */10 cron started about once per
+# 12 h), and the external cron that dispatched these workflows stopped (401). This job loops for ~5 h 45 min and
+# dispatches radar every 10 min, publish every 10 min, kim / forecast every 30 min and tcomp hourly, each only when
+# none of its runs is already waiting; before it ends it dispatches itself again. The cron below only restarts it.
+# Uses GITHUB_TOKEN (no personal token to expire). Public repo: Actions minutes are free. Main only.
+on:
+  schedule:
+    - cron: "*/20 * * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: tick
+  cancel-in-progress: false
+
+jobs:
+  loop:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - name: Dispatch loop
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          api() { gh api "repos/$REPO/$1" "${@:2}"; }
+          waiting() {   # number of queued runs of a workflow
+            api "actions/workflows/$1/runs?status=queued&per_page=1" --jq '.total_count' 2>/dev/null || echo 9
+          }
+          age_s() {     # seconds since the newest run of a workflow was created
+            last=$(api "actions/workflows/$1/runs?per_page=1" --jq '.workflow_runs[0].created_at // ""' 2>/dev/null)
+            echo $(( $(date -u +%s) - $(date -u -d "${last:-1970-01-01T00:00:00Z}" +%s) ))
+          }
+          fire() {      # fire <workflow> <min seconds since its newest run>
+            if [ "$(waiting "$1")" = "0" ] && [ "$(age_s "$1")" -ge "$2" ]; then
+              api "actions/workflows/$1/dispatches" -X POST -f ref=main >/dev/null 2>&1 && echo "$(date -u +%H:%M) dispatched $1" || echo "$(date -u +%H:%M) dispatch $1 failed"
+            fi
+          }
+          end=$(( $(date -u +%s) + 345*60 ))
+          while [ "$(date -u +%s)" -lt "$end" ]; do
+            fire radar.yml 420
+            fire publish.yml 540
+            fire kim.yml 1620
+            fire forecast.yml 1620
+            fire tcomp.yml 3000
+            now=$(date -u +%s)
+            sleep $(( 600 - now % 600 + 20 ))           # next 10-minute mark + 20 s
+          done
+          api "actions/workflows/tick.yml/dispatches" -X POST -f ref=main && echo "tick re-dispatched"
