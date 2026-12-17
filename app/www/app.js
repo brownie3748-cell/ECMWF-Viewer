@@ -65,6 +65,7 @@ function dataBase() {
 }
 
 const state = {
+  snd: null,                 // the sounding window: {sc, r, mod, step, i, j, lat, lon}
   base: dataBase(),
   m: null,            // manifest
   model: localStorage.getItem("model") || "",
@@ -263,6 +264,7 @@ function drawShift(layer, img, r, chartId) {
 }
 function refreshShift() {
   if (!state.m || !run()) return;
+  sndRefresh();
   drawObs();
   if (isEns(M())) drawShift($("shift-layer"), $("img-base"), run(), state.chart);
   else { $("shift-layer").hidden = true; $("shift-layer").innerHTML = ""; }
@@ -1353,10 +1355,373 @@ function cmpPlay() {
 }
 function closeCompare() { cmpStop(); $("compare-dlg").close(); }
 
+// ------------------------------------------------------------------ 단열선도 (click-a-point sounding, owner 2026-12-17)
+// <sounding-math> pure functions, no DOM (checked against MetPy offline)
+const SM = { Rd: 287.04, cp: 1005.7, Lv: 2.5e6, eps: 0.622, g: 9.80665 };
+const esw = (tc) => 6.112 * Math.exp(17.67 * tc / (tc + 243.5));            // hPa, over water (Bolton 1980)
+const mixr = (p, tc) => { const e = esw(tc); return SM.eps * e / (p - e); };
+function lclOf(tk, tdk, p) {                                                // Bolton (1980) eq. 15, 22
+  const tl = 1 / (1 / (tdk - 56) + Math.log(tk / tdk) / 800) + 56;
+  return { t: tl, p: p * Math.pow(tl / tk, SM.cp / SM.Rd) };
+}
+function moistSlope(p, tk) {                                                // dT/dp (K/hPa) along a pseudo-adiabat
+  const rs = mixr(p, tk - 273.15);
+  return ((SM.Rd * tk + SM.Lv * rs) / p) / (SM.cp + SM.Lv * SM.Lv * rs * SM.eps / (SM.Rd * tk * tk));
+}
+function parcelPath(p0, tk, tdk, ptop = 200, dp = 5) {                      // [{p, t}] from p0 up to ptop (K)
+  const l = lclOf(tk, Math.min(tdk, tk), p0), out = [];
+  let p = p0, t = tk;
+  while (p >= ptop - 1e-9) {
+    out.push({ p, t });
+    const np = Math.max(ptop, p - dp);
+    if (np === p) break;
+    if (np >= l.p) t = tk * Math.pow(np / p0, SM.Rd / SM.cp);               // dry adiabat below the LCL
+    else if (p > l.p) { p = l.p; t = l.t; out.push({ p, t }); const k = np - p; t += moistSlope(p, t) * k; p = np; continue; }
+    else {                                                                  // RK4 on the moist adiabat
+      const h = np - p, k1 = moistSlope(p, t), k2 = moistSlope(p + h / 2, t + k1 * h / 2),
+        k3 = moistSlope(p + h / 2, t + k2 * h / 2), k4 = moistSlope(p + h, t + k3 * h);
+      t += h * (k1 + 2 * k2 + 2 * k3 + k4) / 6;
+    }
+    p = np;
+  }
+  return { path: out, lcl: l };
+}
+function interpLn(pts, p, key) {                                            // pts sorted by p descending, linear in ln p
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1];
+    if (p <= a.p && p >= b.p && a[key] != null && b[key] != null) {
+      const f = Math.log(a.p / p) / Math.log(a.p / b.p);
+      return a[key] + (b[key] - a[key]) * f;
+    }
+  }
+  return null;
+}
+function capeCin(env, p0, tk, tdk) {                                        // env: [{p, t}] (K), parcel from p0
+  const { path, lcl } = parcelPath(p0, tk, tdk);
+  let cape = 0, cin = 0, lfc = null, el = null, state = 0, prev = null;
+  for (const q of path) {
+    const te = interpLn(env, q.p, "t");
+    if (te == null) { prev = null; continue; }
+    const d = q.t - te;
+    if (prev) {
+      const dlnp = Math.log(prev.p / q.p), m = (d + prev.d) / 2;
+      if (state === 0) { if (m > 0 && q.p <= lcl.p + 1e-6) { state = 1; lfc = q.p; cape += SM.Rd * m * dlnp; } else if (m < 0) cin += SM.Rd * m * dlnp; }
+      else if (state === 1) { if (m > 0) cape += SM.Rd * m * dlnp; else { state = 2; el = prev.p; } }
+    }
+    prev = { p: q.p, d };
+  }
+  if (state === 1) el = 200;
+  if (cape < 1) return { cape: 0, cin: 0, lfc: null, el: null, lcl, path };       // no usable positive area
+  return { cape, cin, lfc, el, lcl, path };
+}
+// profile: {sp, t2, td2, u10, v10, lev: [{p, t, td, u, v, gh}] } temperatures in K, wind m/s; levels above ground only
+function analyse(pr) {
+  const c = (k) => k - 273.15, out = {};
+  const env = [{ p: pr.sp, t: pr.t2 }, ...pr.lev.map((l) => ({ p: l.p, t: l.t }))];
+  const at = (p) => pr.lev.find((l) => l.p === p);
+  const sfc = capeCin(env, pr.sp, pr.t2, pr.td2);
+  out.sb = sfc;
+  out.cape = sfc.cape; out.cin = sfc.cin;
+  let best = { ...sfc, p0: pr.sp, name: "지상" };
+  for (const l of pr.lev) {
+    if (l.td == null || l.p < 700) continue;
+    const r = capeCin(env, l.p, l.t, l.td);
+    if (r.cape > best.cape) best = { ...r, p0: l.p, name: `${l.p} hPa` };
+  }
+  out.mu = best;
+  const t500 = interpLn(env, 500, "t"), pt500 = interpLn(sfc.path, 500, "t");
+  out.li = t500 != null && pt500 != null ? c(t500) - c(pt500) : null;
+  const l850 = at(850), l700 = at(700), l500 = at(500);
+  if (l850 && l850.td != null && t500 != null) {
+    const r = interpLn(parcelPath(850, l850.t, l850.td).path, 500, "t");
+    out.ssi = r != null ? c(t500) - c(r) : null;
+    out.tt = c(l850.t) + c(l850.td) - 2 * c(t500);
+    if (l700 && l700.td != null) out.k = (c(l850.t) - c(t500)) + c(l850.td) - (c(l700.t) - c(l700.td));
+  }
+  out.lclAgl = Math.max(0, 125 * (c(pr.t2) - c(pr.td2)));
+  // surface height (gpm) from the lowest level above ground, then the 0 C level
+  const low = pr.lev.find((l) => l.gh != null);
+  if (low) {
+    const zs = low.gh - SM.Rd * ((pr.t2 + low.t) / 2) / SM.g * Math.log(pr.sp / low.p);
+    out.zsfc = zs;
+    const pts = [{ p: pr.sp, t: pr.t2, gh: zs }, ...pr.lev.filter((l) => l.gh != null)];
+    out.frz = null;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i], b = pts[i + 1];
+      if ((a.t - 273.15) * (b.t - 273.15) <= 0 && a.t !== b.t) {
+        const f = (273.15 - a.t) / (b.t - a.t);
+        out.frz = { gpm: a.gh + (b.gh - a.gh) * f, p: Math.exp(Math.log(a.p) + (Math.log(b.p) - Math.log(a.p)) * f) };
+        break;
+      }
+    }
+    if (pr.t2 <= 273.15 && !out.frz) out.frz = { gpm: zs, p: pr.sp, ground: true };       // below freezing at the ground
+    if (l850 && l500 && l850.gh != null && l500.gh != null) out.lapse = (c(l850.t) - c(l500.t)) / ((l500.gh - l850.gh) / 1000);
+  }
+  if (l500) out.shear = Math.hypot(l500.u - pr.u10, l500.v - pr.v10);
+  return out;
+}
+// </sounding-math>
+
+// ---- map position <-> lon/lat (Lambert conformal on a sphere, as the charts; or plate carree)
+const D2R = Math.PI / 180;
+function lccConst(lcc) {
+  const [lon0, lat0, lat1, lat2, R] = lcc, f1 = lat1 * D2R, f2 = lat2 * D2R, f0 = lat0 * D2R;
+  const n = Math.log(Math.cos(f1) / Math.cos(f2)) / Math.log(Math.tan(Math.PI / 4 + f2 / 2) / Math.tan(Math.PI / 4 + f1 / 2));
+  const F = Math.cos(f1) * Math.pow(Math.tan(Math.PI / 4 + f1 / 2), n) / n;
+  return { lon0, n, F, R, r0: R * F / Math.pow(Math.tan(Math.PI / 4 + f0 / 2), n) };
+}
+function mapToLonLat(map, u, v) {            // u, v: 0..1 across the map (v down)
+  const [x0, x1, y0, y1] = map.extent, x = x0 + u * (x1 - x0), y = y1 - v * (y1 - y0);
+  if (!map.lcc) return { lon: x, lat: y };
+  const c = lccConst(map.lcc), rho = Math.hypot(x, c.r0 - y), th = Math.atan2(x, c.r0 - y);
+  return { lon: c.lon0 + th / c.n / D2R, lat: (2 * Math.atan(Math.pow(c.R * c.F / rho, 1 / c.n)) - Math.PI / 2) / D2R };
+}
+function lonLatToMap(map, lon, lat) {        // -> {u, v}
+  const [x0, x1, y0, y1] = map.extent;
+  let x = lon, y = lat;
+  if (map.lcc) {
+    const c = lccConst(map.lcc), rho = c.R * c.F / Math.pow(Math.tan(Math.PI / 4 + lat * D2R / 2), c.n), th = c.n * (lon - c.lon0) * D2R;
+    x = rho * Math.sin(th); y = c.r0 - rho * Math.cos(th);
+  }
+  return { u: (x - x0) / (x1 - x0), v: (y1 - y) / (y1 - y0) };
+}
+// the part of the screen the picture itself covers (object-fit: contain), as fractions of the chart image
+function pictureRect() {
+  const img = $("img-base"), r = img.getBoundingClientRect(), nw = img.naturalWidth, nh = img.naturalHeight;
+  if (!nw || !nh || !r.width) return null;
+  const k = Math.min(r.width / nw, r.height / nh), iw = nw * k, ih = nh * k;
+  return { r, ox: r.left + (r.width - iw) / 2, oy: r.top + (r.height - ih) / 2, iw, ih };
+}
+
+// ---- which pictures can be clicked, and the profile data
+const SND_NA = -32768;
+const sndCache = new Map();
+const sndKind = (n) => (n === "sp" ? "sp" : n.startsWith("gh") ? "gh" : "uv".includes(n[0]) ? "w" : "t");
+function sndAvailable() {                    // the picture on screen supports a click-a-point sounding
+  const sc = state.m && state.m.sounding, mod = state.m && M();
+  if (!sc || !mod || !run() || kindOf(mod) !== "map" || mod.data_model || !sc.models.includes(mod.id)) return null;
+  const r = run();
+  if (!r.snd || !r.steps.includes(state.step)) return null;
+  const ch = mod.charts.find((c) => c.id === state.chart), map = ch && sc.maps[ch.domain];
+  return map ? { sc, map, r, mod, domain: ch.domain } : null;
+}
+async function sndLoad(model, runId, step) {
+  const key = `${model}/${runId}/${step}`;
+  if (!sndCache.has(key)) {
+    sndCache.set(key, (async () => {
+      const res = await fetch(`${state.base}${model}/${runId}/snd_${pad3(step)}.bin`);
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const buf = new Uint8Array(await res.arrayBuffer());
+      if (String.fromCharCode(...buf.slice(0, 4)) !== "SND1") throw new Error("bad file");
+      const dv = new DataView(buf.buffer, buf.byteOffset), nv = dv.getUint16(4, true), ny = dv.getUint16(6, true), nx = dv.getUint16(8, true);
+      const raw = new Uint8Array(await new Response(new Blob([buf.slice(10)]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer());
+      const n = nv * ny * nx, a = new Int16Array(n);
+      for (let k = 0; k < n; k++) a[k] = (raw[k] << 8) | raw[n + k];       // high bytes first, then low bytes
+      return { nv, ny, nx, a };
+    })());
+    sndCache.get(key).catch(() => sndCache.delete(key));
+    if (sndCache.size > 40) sndCache.delete(sndCache.keys().next().value);
+  }
+  return sndCache.get(key);
+}
+function sndProfile(sc, g, i, j) {
+  const val = (n) => {
+    const k = sc.vars.indexOf(n);
+    if (k < 0) return null;
+    const v = g.a[(k * g.ny + i) * g.nx + j];
+    return v === SND_NA ? null : v / sc.scale[sndKind(n)];
+  };
+  const sp = val("sp");
+  if (sp == null || val("t2") == null) return null;
+  const pr = { sp, t2: val("t2"), td2: val("td2") ?? val("t2") - 10, u10: val("u10") ?? 0, v10: val("v10") ?? 0, lev: [] };
+  for (const p of sc.levels) {
+    if (p >= sp - 3 || val("t" + p) == null) continue;                    // below the ground
+    pr.lev.push({ p, t: val("t" + p), td: val("td" + p), u: val("u" + p) ?? 0, v: val("v" + p) ?? 0, gh: val("gh" + p) });
+  }
+  return pr;
+}
+
+// ---- the skew-T drawing (SVG)
+const SK = { W: 440, H: 516, L: 46, T: 28, PW: 300, PH: 440, PB: 1050, PT: 200, TMIN: -30, TMAX: 40, SKEW: 0.45, BX: 388 };
+const skY = (p) => SK.T + SK.PH * (Math.log(p) - Math.log(SK.PT)) / (Math.log(SK.PB) - Math.log(SK.PT));
+const skX = (tc, p) => SK.L + (tc - SK.TMIN) / (SK.TMAX - SK.TMIN) * SK.PW + (SK.T + SK.PH - skY(p)) * SK.SKEW;
+function barb(x, y, u, v) {                  // wind barb (kt): staff points to where the wind comes from
+  const kt = Math.hypot(u, v) * 1.94384;
+  if (kt < 2.5) return `<circle cx="${x}" cy="${y}" r="3" fill="none" stroke="currentColor"/>`;
+  const dir = Math.atan2(-u, -v), len = 26, dx = Math.sin(dir), dy = -Math.cos(dir);
+  const px = -dy, py = dx;                   // perpendicular (barbs on the clockwise side)
+  let s = `<line x1="${x}" y1="${y}" x2="${x + dx * len}" y2="${y + dy * len}" stroke="currentColor" stroke-width="1.3"/>`;
+  let n = Math.round(kt / 5) * 5, pos = len;
+  const at = (d) => [x + dx * d, y + dy * d];
+  while (n >= 50) { const [a, b] = at(pos), [c, d] = at(pos - 5); s += `<polygon points="${a},${b} ${a + px * 9},${b + py * 9} ${c},${d}" fill="currentColor"/>`; pos -= 7; n -= 50; }
+  while (n >= 10) { const [a, b] = at(pos); s += `<line x1="${a}" y1="${b}" x2="${a + px * 9}" y2="${b + py * 9}" stroke="currentColor" stroke-width="1.3"/>`; pos -= 4; n -= 10; }
+  if (n >= 5) { if (pos === len) pos -= 4; const [a, b] = at(pos); s += `<line x1="${a}" y1="${b}" x2="${a + px * 4.5}" y2="${b + py * 4.5}" stroke="currentColor" stroke-width="1.3"/>`; }
+  return s;
+}
+function skewTSvg(pr, an) {
+  const f = (n) => n.toFixed(1), pts = [{ p: pr.sp, t: pr.t2, td: pr.td2, u: pr.u10, v: pr.v10 }, ...pr.lev];
+  let s = `<svg viewBox="0 0 ${SK.W} ${SK.H}" role="img" aria-label="단열선도"><defs><clipPath id="sk-clip"><rect x="${SK.L}" y="${SK.T}" width="${SK.PW}" height="${SK.PH}"/></clipPath></defs>`;
+  s += `<rect x="${SK.L}" y="${SK.T}" width="${SK.PW}" height="${SK.PH}" class="sk-bg"/><g clip-path="url(#sk-clip)">`;
+  for (let tc = -120; tc <= 50; tc += 10) s += `<line x1="${f(skX(tc, SK.PB))}" y1="${f(skY(SK.PB))}" x2="${f(skX(tc, SK.PT))}" y2="${f(skY(SK.PT))}" class="${tc === 0 ? "sk-zero" : "sk-iso"}"/>`;
+  for (const p of [1000, 850, 700, 500, 400, 300, 250, 200]) s += `<line x1="${SK.L}" y1="${f(skY(p))}" x2="${SK.L + SK.PW}" y2="${f(skY(p))}" class="sk-isobar"/>`;
+  // CAPE area: where the surface parcel is warmer than the air around it
+  const env = [{ p: pr.sp, t: pr.t2 }, ...pr.lev.map((l) => ({ p: l.p, t: l.t }))], area = [];
+  for (const q of an.sb.path) { const te = interpLn(env, q.p, "t"); if (te != null && q.t > te && an.sb.lfc != null && q.p <= an.sb.lfc + 1e-6) area.push([q, te]); }
+  if (area.length > 1) {
+    const up = area.map(([q]) => `${f(skX(q.t - 273.15, q.p))},${f(skY(q.p))}`), dn = area.slice().reverse().map(([q, te]) => `${f(skX(te - 273.15, q.p))},${f(skY(q.p))}`);
+    s += `<polygon points="${up.join(" ")} ${dn.join(" ")}" class="sk-cape"/>`;
+  }
+  const line = (arr, cls) => (arr.length > 1 ? `<polyline points="${arr.map((q) => `${f(skX(q.c, q.p))},${f(skY(q.p))}`).join(" ")}" class="${cls}"/>` : "");
+  s += line(an.sb.path.map((q) => ({ p: q.p, c: q.t - 273.15 })), "sk-parcel");
+  s += line(pts.map((q) => ({ p: q.p, c: q.t - 273.15 })), "sk-t");
+  const tdPts = [];
+  for (const q of pts) { if (q.td == null) break; tdPts.push({ p: q.p, c: q.td - 273.15 }); }
+  s += line(tdPts, "sk-td");
+  for (const q of pts) s += `<circle cx="${f(skX(q.t - 273.15, q.p))}" cy="${f(skY(q.p))}" r="2.6" class="sk-tdot"/>`;
+  for (const q of tdPts) s += `<circle cx="${f(skX(q.c, q.p))}" cy="${f(skY(q.p))}" r="2.6" class="sk-tddot"/>`;
+  s += `</g>`;
+  if (an.sb.lcl && an.sb.lcl.p > SK.PT && an.sb.lcl.p < pr.sp) {
+    const y = skY(an.sb.lcl.p);
+    s += `<line x1="${SK.L}" y1="${f(y)}" x2="${SK.L + 26}" y2="${f(y)}" class="sk-lcl"/><text x="${SK.L + 29}" y="${f(y + 4)}" class="sk-lbl">LCL</text>`;
+  }
+  for (const p of [1000, 850, 700, 500, 400, 300, 200]) s += `<text x="${SK.L - 5}" y="${f(skY(p) + 4)}" class="sk-lbl" text-anchor="end">${p}</text>`;
+  for (let tc = -30; tc <= 40; tc += 10) s += `<text x="${f(skX(tc, SK.PB))}" y="${SK.T + SK.PH + 15}" class="sk-lbl" text-anchor="middle">${tc}</text>`;
+  s += `<text x="${SK.L + SK.PW / 2}" y="${SK.T + SK.PH + 32}" class="sk-lbl" text-anchor="middle">기온 (°C, 아래 눈금 기준 · 선이 오른쪽으로 기울어 있어요)</text>`;
+  s += `<text x="${SK.L - 30}" y="${SK.T - 8}" class="sk-lbl">hPa</text><text x="${SK.BX - 22}" y="${SK.T - 8}" class="sk-lbl">바람(kt)</text>`;
+  for (const q of pts) s += `<g class="sk-barb">${barb(SK.BX, skY(q.p), q.u, q.v)}</g>`;
+  return s + "</svg>";
+}
+
+// ---- the instability numbers, in words for non-experts
+const SND_CLS = ["ok", "low", "mid", "high"];
+const rateCape = (v) => (v < 100 ? 0 : v < 1000 ? 1 : v < 2500 ? 2 : 3);
+const rateLi = (v) => (v >= 0 ? 0 : v > -3 ? 1 : v > -6 ? 2 : 3);
+const rateSsi = (v) => (v > 3 ? 0 : v > 0 ? 1 : v > -3 ? 2 : 3);
+const rateK = (v) => (v < 20 ? 0 : v < 30 ? 1 : v < 35 ? 2 : 3);
+const rateTt = (v) => (v < 44 ? 0 : v < 50 ? 1 : v < 55 ? 2 : 3);
+const SND_WORD = [["안정", "거의 안정"], ["약간 불안정", "조금 불안정"], ["불안정", "불안정"], ["매우 불안정", "매우 불안정"]];
+function sndIndexRows(an) {
+  const n0 = (v, d = 0) => (v == null ? "–" : v.toFixed(d)), rows = [];
+  const add = (label, value, cls, note) => rows.push({ label, value, cls, note });
+  add("CAPE (지상 공기)", `${n0(an.cape)} J/kg`, rateCape(an.cape), "지면의 공기가 떠올랐을 때 받는 상승 에너지. 클수록 소나기·뇌우가 크게 자랄 수 있어요.");
+  if (an.mu.cape > an.cape + 50) add(`CAPE (가장 불안정 · ${an.mu.name})`, `${n0(an.mu.cape)} J/kg`, rateCape(an.mu.cape), "925·850 hPa 공기까지 후보로 본 가장 큰 값.");
+  add("CIN (뚜껑)", an.cin ? `${n0(an.cin)} J/kg` : "없음", an.cape < 100 || an.cin < -100 ? 0 : an.cin < -25 ? 1 : 2, "공기가 떠오르기 전에 넘어야 하는 장벽. 절댓값이 크면 소나기가 잘 안 생겨요.");
+  if (an.li != null) add("LI (상승지수)", `${n0(an.li, 1)} °C`, rateLi(an.li), "500 hPa에서 (주변 기온 − 떠오른 공기 기온). 음수일수록 불안정해요.");
+  if (an.ssi != null) add("SSI (쇼월터)", `${n0(an.ssi, 1)} °C`, rateSsi(an.ssi), "850 hPa 공기를 500 hPa까지 올렸을 때의 같은 비교.");
+  if (an.k != null) add("K 지수", n0(an.k, 1), rateK(an.k), "아래층 습기와 위아래 기온 차로 보는 뇌우 가능성. 클수록 가능성이 높아요.");
+  if (an.tt != null) add("TT (토탈토탈스)", n0(an.tt, 1), rateTt(an.tt), "850·500 hPa 기온과 이슬점으로 보는 불안정. 44 이상이면 뇌우 가능.");
+  return rows;
+}
+function sndExtras(pr, an) {
+  const out = [];
+  out.push(["구름 바닥(LCL)", `약 ${Math.round(an.lclAgl / 10) * 10} m (지면 위)`]);
+  if (an.frz) out.push(["0 °C 층 높이", an.frz.ground ? "지면이 이미 0 °C 이하" : `약 ${Math.round(an.frz.gpm / 10) * 10} m (해발)`]);
+  if (an.lapse != null) out.push(["850–500 hPa 기온감률", `${an.lapse.toFixed(1)} °C/km`]);
+  if (an.shear != null) out.push(["바람 차 (지상~500 hPa)", `${an.shear.toFixed(0)} m/s`]);
+  if (an.zsfc != null) out.push(["모델 지면 높이", `${Math.round(an.zsfc)} m · 기압 ${pr.sp.toFixed(0)} hPa`]);
+  return out;
+}
+function sndSummary(an) {
+  const lv = Math.max(rateCape(an.cape), an.li != null ? rateLi(an.li) : 0, an.k != null ? rateK(an.k) : 0);
+  const txt = ["이 시각·지점의 공기는 안정한 편이라 소나기·뇌우가 생기기 어려워요.",
+    "조금 불안정해요. 다른 조건(전선·수증기)이 있으면 소나기가 생길 수 있어요.",
+    "불안정해요. 소나기나 뇌우가 생길 여지가 있어요.",
+    "매우 불안정해요. 강한 소나기·뇌우가 생길 수 있는 환경이에요."][lv];
+  return { lv, txt };
+}
+
+// ---- the window
+const snd = { lon: null, lat: null, domain: null, tap: null };
+async function showSounding() {
+  const av = state.snd;
+  if (!av) return;
+  const { sc, r, mod, i, j, lat, lon } = av;
+  $("snd-body").classList.add("busy");
+  const valid = addH(parseRun(r.run), av.step);
+  $("snd-title").textContent = `단열선도 · ${mod.label} ${runShort(r.run)} 런`;
+  $("snd-sub").textContent = `${fmtKst(valid)} (+${av.step}h) · ${lat.toFixed(2)}°N ${lon.toFixed(2)}°E 에서 가장 가까운 격자점`;
+  const k = r.steps.indexOf(av.step);
+  $("snd-prev").disabled = k <= 0;
+  $("snd-next").disabled = k >= r.steps.length - 1;
+  try {
+    const g = await sndLoad(mod.id, r.run, av.step);
+    if (state.snd !== av) return;                        // another point / time was chosen meanwhile
+    const pr = sndProfile(sc, g, i, j);
+    if (!pr) throw new Error("no data");
+    const an = analyse(pr), sum = sndSummary(an);
+    $("snd-chart").innerHTML = skewTSvg(pr, an);
+    $("snd-sum").className = "snd-sum c" + sum.lv;
+    $("snd-sum").textContent = sum.txt;
+    const rows = sndIndexRows(an);
+    $("snd-idx").innerHTML = rows.map((x) => `<div class="snd-row"><div class="snd-name">${x.label}</div>
+      <div class="snd-val c${x.cls}">${x.value}</div><div class="snd-note">${x.note}</div></div>`).join("")
+      + `<div class="snd-extra">${sndExtras(pr, an).map(([a, b]) => `<div><span>${a}</span><b>${b}</b></div>`).join("")}</div>`;
+    $("snd-body").classList.remove("busy");
+  } catch (e) {
+    console.warn("단열선도 실패", e);
+    $("snd-chart").textContent = "이 시각의 단열선도를 불러오지 못했어요.";
+    $("snd-idx").innerHTML = "";
+    $("snd-sum").textContent = "";
+    $("snd-body").classList.remove("busy");
+  }
+}
+function sndStep(d) {
+  const av = state.snd;
+  if (!av) return;
+  const k = av.r.steps.indexOf(av.step) + d;
+  if (k < 0 || k >= av.r.steps.length) return;
+  av.step = av.r.steps[k];
+  showSounding();
+}
+function toast(msg) {
+  const t = $("toast");
+  t.textContent = msg;
+  t.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { t.hidden = true; }, 3500);
+}
+function onPictureTap(cx, cy) {                // a click / tap on the picture
+  const av = sndAvailable();
+  if (!av) return;
+  const pic = pictureRect();
+  if (!pic) return;
+  const fx = (cx - pic.ox) / pic.iw, fy = (cy - pic.oy) / pic.ih;
+  const [ax, ay, aw, ah] = av.map.ax;
+  const u = (fx * av.map.w - ax) / aw, v = (fy * av.map.h - ay) / ah;
+  if (fx < 0 || fx > 1 || fy < 0 || fy > 1 || u < 0 || u > 1 || v < 0 || v > 1) return;
+  const { lon, lat } = mapToLonLat(av.map, u, v), [lon0, lon1, lat0, lat1] = av.sc.box, h = av.sc.step_deg;
+  if (lon < lon0 - h / 2 || lon > lon1 + h / 2 || lat < lat0 - h / 2 || lat > lat1 + h / 2) {
+    toast("점선 상자(한국 근처) 안을 눌러 주세요. 거기에서만 단열선도를 볼 수 있어요.");
+    return;
+  }
+  const nx = Math.round((lon1 - lon0) / h) + 1, ny = Math.round((lat1 - lat0) / h) + 1;
+  const j = Math.min(nx - 1, Math.max(0, Math.round((lon - lon0) / h))), i = Math.min(ny - 1, Math.max(0, Math.round((lat - lat0) / h)));
+  stop();
+  state.snd = { sc: av.sc, r: av.r, mod: av.mod, step: state.step, i, j, lat: lat0 + i * h, lon: lon0 + j * h };
+  snd.lon = state.snd.lon; snd.lat = state.snd.lat; snd.domain = av.domain;
+  sndRefresh();
+  if (!$("snd-dlg").open) $("snd-dlg").showModal();
+  showSounding();
+}
+function sndRefresh() {                        // cursor hint + the marker of the chosen point on the picture
+  const av = sndAvailable(), viewer = $("viewer"), mk = $("snd-marker");
+  viewer.classList.toggle("snd", !!av);
+  $("snd-hint").hidden = !av;
+  if (!av || snd.lon == null || snd.domain !== av.domain) { mk.hidden = true; return; }
+  const pic = pictureRect(), img = $("img-base");
+  if (!pic) { mk.hidden = true; return; }
+  const m = lonLatToMap(av.map, snd.lon, snd.lat), [ax, ay, aw, ah] = av.map.ax;
+  const fx = (ax + m.u * aw) / av.map.w, fy = (ay + m.v * ah) / av.map.h;
+  const x = pic.ox + fx * pic.iw - pic.r.left, y = pic.oy + fy * pic.ih - pic.r.top;
+  mk.style.left = `${(x / pic.r.width * 100).toFixed(2)}%`;
+  mk.style.top = `${(y / pic.r.height * 100).toFixed(2)}%`;
+  mk.hidden = false;
+}
+
 // ------------------------------------------------------------------ pinch / pan / double-tap zoom
-function enableZoom(viewer, layer) {
+function enableZoom(viewer, layer, onTap) {
   const pts = new Map();
-  let s = 1, x = 0, y = 0, start = null, lastTap = 0;
+  let s = 1, x = 0, y = 0, start = null, lastTap = 0, down = null, tapTimer = null;
   const apply = () => {
     const w = viewer.clientWidth, h = viewer.clientHeight;
     s = Math.min(5, Math.max(1, s));
@@ -1369,6 +1734,8 @@ function enableZoom(viewer, layer) {
     viewer.setPointerCapture(e.pointerId);
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
     start = snapshot();
+    if (tapTimer) { clearTimeout(tapTimer); tapTimer = null; }       // a second tap: zoom, not a click
+    down = pts.size === 1 ? { x: e.clientX, y: e.clientY, t: Date.now(), moved: false } : null;
     const now = Date.now();
     if (pts.size === 1 && now - lastTap < 300) {         // double tap
       const r = viewer.getBoundingClientRect();
@@ -1377,10 +1744,18 @@ function enableZoom(viewer, layer) {
     lastTap = now;
   });
   const end = (e) => { pts.delete(e.pointerId); start = snapshot(); };
-  viewer.addEventListener("pointerup", end);
+  viewer.addEventListener("pointerup", (e) => {
+    if (onTap && down && !down.moved && Date.now() - down.t < 500 && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 6) {
+      const cx = e.clientX, cy = e.clientY;
+      tapTimer = setTimeout(() => { tapTimer = null; onTap(cx, cy); }, 300);   // after the double-tap window
+    }
+    down = null;
+    end(e);
+  });
   viewer.addEventListener("pointercancel", end);
   viewer.addEventListener("pointermove", (e) => {
     if (!pts.has(e.pointerId)) return;
+    if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) >= 6) down.moved = true;
     const was = pts.get(e.pointerId);
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pts.size === 1 && s <= 1) {                  // not zoomed: a drag scrolls the page (or the sheet)
@@ -1471,12 +1846,17 @@ function wire() {
   $("wpsh").onchange = (e) => { state.wpsh = e.target.checked; localStorage.setItem("wpsh", state.wpsh ? "1" : "0"); render(); };
   $("compare").onclick = openCompare;
   $("cmp-close").onclick = closeCompare;
+  $("snd-close").onclick = () => $("snd-dlg").close();
+  $("snd-prev").onclick = () => sndStep(-1);
+  $("snd-next").onclick = () => sndStep(1);
+  $("snd-dlg").addEventListener("close", () => { state.snd = null; snd.lon = snd.lat = null; sndRefresh(); });
+  window.addEventListener("resize", sndRefresh);
   $("cmp-prev").onclick = () => { cmpStop(); state.cmp.idx -= 1; cmpRender(); };
   $("cmp-next").onclick = () => { cmpStop(); state.cmp.idx += 1; cmpRender(); };
   $("cmp-slider").oninput = (e) => { cmpStop(); state.cmp.idx = +e.target.value; cmpRender(); };
   $("cmp-play").onclick = () => { if (!state.cmp.timer && state.cmp.idx >= state.cmp.frames.length - 1) state.cmp.idx = 0; cmpPlay(); };
   $("compare-dlg").addEventListener("close", cmpStop);
-  state.resetZoom = enableZoom($("viewer"), $("zoom"));
+  state.resetZoom = enableZoom($("viewer"), $("zoom"), onPictureTap);
   enableZoom(document.querySelector("#compare-dlg .viewer"), $("cmp-zoom"));
   document.addEventListener("visibilitychange", () => { if (document.hidden) { stop(); cmpStop(); } });
 
