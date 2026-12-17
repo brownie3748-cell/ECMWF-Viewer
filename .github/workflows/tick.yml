@@ -49,6 +49,7 @@ jobs:
             fire kim.yml 1620
             fire forecast.yml 1620
             fire tcomp.yml 3000
+            fire sonde.yml 1620
             now=$(date -u +%s)
             sleep $(( 600 - now % 600 + 20 ))           # next 10-minute mark + 20 s
           done

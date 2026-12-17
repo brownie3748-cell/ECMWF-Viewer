@@ -48,7 +48,7 @@ def process_order(cfg) -> list[str]:
 
 GROUPS = ("all", "ecmwf", "kim")
 # Each group's request counter in _ops/ (store.month): the jobs never write the same counter file.
-COUNTERS = {"all": "", "ecmwf": "", "kim": "kim-", "dfs": "dfs-", "clim": "clim-", "radar": "radar-", "tcomp": "tcomp-", "kimgraph": "tcomp-"}
+COUNTERS = {"all": "", "ecmwf": "", "kim": "kim-", "dfs": "dfs-", "clim": "clim-", "radar": "radar-", "tcomp": "tcomp-", "kimgraph": "tcomp-", "sonde": "tcomp-"}
 
 
 def group_models(cfg, group: str) -> list[str]:
@@ -632,6 +632,19 @@ def cmd_kimgraph(args, cfg):
         _summary("\n".join(lines))
 
 
+def cmd_sonde(args, cfg):
+    """고층 지점: radiosonde observations from the KMA API Hub (sonde/)."""
+    from . import sonde
+    st = store_mod.open_store(cfg, args.store)
+    use_own_counter(st, "sonde")
+    lines = ["## Radiosonde observations", ""]
+    try:
+        lines += sonde.run(cfg, st)
+    finally:
+        st.save_ops()
+        _summary("\n".join(lines))
+
+
 def cmd_clim(args, cfg):
     """Build clim/points.json (ERA5 climatology + KMA normals at the ENS points) and upload it to the store."""
     from . import clim as clim_mod
@@ -693,13 +706,15 @@ def main(argv=None):
     p.add_argument("--store", default="r2", help="r2 (credentials from env) or local:<dir>")
     p = sub.add_parser("kimgraph", help="그래프 tab: KIMG / KIML meteograms (graphs/)")
     p.add_argument("--store", default="r2", help="r2 (credentials from env) or local:<dir>")
+    p = sub.add_parser("sonde", help="고층 지점: radiosonde observations from the KMA API Hub (sonde/)")
+    p.add_argument("--store", default="r2", help="r2 (credentials from env) or local:<dir>")
     p = sub.add_parser("clim", help="climate lines for the ENS graphs (ERA5 climatology + KMA normals), once")
     p.add_argument("--store", default="r2", help="r2 (credentials from env) or local:<dir>")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     cfg = config.load(args.config)
     {"poll": cmd_poll, "render-run": cmd_render_run, "latest": cmd_latest, "dfs": cmd_dfs, "compare": cmd_compare,
-     "radar-now": cmd_radar_now, "tcomp": cmd_tcomp, "kimgraph": cmd_kimgraph, "clim": cmd_clim}[args.cmd](args, cfg)
+     "radar-now": cmd_radar_now, "tcomp": cmd_tcomp, "kimgraph": cmd_kimgraph, "sonde": cmd_sonde, "clim": cmd_clim}[args.cmd](args, cfg)
 
 
 if __name__ == "__main__":

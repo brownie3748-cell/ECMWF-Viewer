@@ -1,0 +1,41 @@
+name: sonde
+
+# 고층 지점 (owner 2026-12-17): KMA radiosonde observations (API Hub upp_temp) of the stations that launch sondes,
+# kept as small per-sonde files in R2 (sonde/) so the app can draw them over the forecast skew-T. Main only.
+on:
+  schedule:
+    - cron: "11,41 * * * *"   # fallback; tick.yml dispatches it every 30 min
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sonde
+  cancel-in-progress: false
+
+env:
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  sonde:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements.lock
+      - name: Install
+        run: pip install -r requirements.lock
+      - name: Radiosonde observations, sonde/
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          KMA_APIHUB_KEY: ${{ secrets.KMA_APIHUB_KEY }}
+        run: python -m render sonde --store r2

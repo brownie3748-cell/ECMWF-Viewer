@@ -356,6 +356,21 @@ run_hours = [0, 6, 12, 18]         # draw the line for these run hours (owner 20
 jump_flag_deg = 10.0            # M4: centre moves larger than this are reported (informational only)
 jump_flag_gpm = 40.0            # M4: flag H changes larger than this between consecutive 00/12Z runs
 
+[sonde]
+# Radiosonde observations for the skew-T window's 고층 지점 tab (owner 2026-12-17; render/sonde.py, sonde.yml).
+prefix = "sonde/"
+data_url = "https://apihub.kma.go.kr/api/typ01/url/upp_temp.php"
+list_url = "https://apihub.kma.go.kr/api/typ01/url/stn_inf.php"
+cycles = [0, 6, 12, 18]          # synoptic hours (UTC) looked at; stations without a sonde answer with no rows
+lookback_h = 72
+min_age_min = 60                 # a sonde is looked for from one hour after its time
+retry_recent_h = 8               # an empty answer is retried for this long, then remembered as "no sonde"
+rediscover_h = 24                # all listed stations are probed again this often
+keep_days = 4
+timeout_s = 30
+retries = 3
+max_calls = 150                  # per run (measured 2026-12-17: ~7 KB per call)
+
 [sounding]
 # Click-a-point sounding (owner 2026-12-17): per rendered step a profile file of the box below (render/sounding.py); the
 # app draws the skew-T and the instability indices from it. Fields already downloaded; ~100 MB for IFS + AIFS (estimated).
