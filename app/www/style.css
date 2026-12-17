@@ -295,32 +295,57 @@ dialog.sheet::backdrop { background: rgba(10, 20, 20, .6); }
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 50; max-width: min(92vw, 520px);
   padding: 10px 16px; border-radius: 12px; background: #12302c; color: #fff; font-size: .95rem; text-align: center; }
 .toast[hidden] { display: none; }
-dialog.snd { max-width: 1000px; }
-.snd-body { display: grid; grid-template-columns: minmax(0, 440px) minmax(0, 1fr); gap: 12px; align-items: start; }
+dialog.snd { max-width: 1040px; }
+.snd-tabs { display: flex; gap: 6px; margin: 2px 0 8px; }
+.snd-tabs button { flex: 1; padding: 8px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font-weight: 600; cursor: pointer; }
+.snd-tabs button[aria-selected="true"] { background: var(--accent, #0f8f80); border-color: var(--accent, #0f8f80); color: #fff; }
+.snd-stn { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 8px; }
+.snd-stn label { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+.snd-stn select, .snd-ser select { padding: 6px 8px; border-radius: 8px; background: var(--card); color: var(--ink); border: 1px solid var(--line); max-width: 100%; }
+.snd-stn[hidden] { display: none; }
+.snd-msg { flex-basis: 100%; color: var(--muted); font-size: .9rem; }
+.snd-series { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.snd-ser { display: flex; align-items: center; gap: 4px; padding: 3px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); opacity: .6; }
+.snd-ser.on { opacity: 1; border-color: var(--ink); }
+.snd-tog { display: inline-flex; align-items: center; gap: 4px; padding: 5px 8px; border: 0; border-radius: 999px; background: var(--soft); color: var(--ink); font-weight: 700; cursor: pointer; }
+.snd-tog i { width: 14px; height: 6px; border-radius: 3px; display: inline-block; }
+.snd-ser select { border: 0; padding: 4px 4px; font-size: .8rem; max-width: 11em; }
+#snd-zin, #snd-zout { font-size: 1.25rem; line-height: 1; }
+.snd-body { display: grid; grid-template-columns: minmax(0, 500px) minmax(0, 1fr); gap: 12px; align-items: start; }
 .snd-body.busy { opacity: .45; }
-.snd-chart { background: #fff; border-radius: var(--radius); border: 1px solid var(--line); color: #222; }
+.snd-chart { background: #fff; border-radius: var(--radius); border: 1px solid var(--line); color: #222; touch-action: none; user-select: none; cursor: grab; }
+.snd-chart:active { cursor: grabbing; }
 .snd-chart svg { width: 100%; height: auto; display: block; }
+.snd-empty { padding: 60px 16px; text-align: center; color: #555; line-height: 1.5; }
+.snd-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
+.snd-tools .btn { padding: 6px 10px; min-width: 38px; }
+.snd-chk { display: inline-flex; align-items: center; gap: 4px; font-size: .85rem; margin-left: auto; }
+.snd-tip { color: var(--muted); font-size: .8rem; margin-top: 4px; }
 .sk-bg { fill: #fff; stroke: #888; }
 .sk-iso { stroke: #d8d8d8; stroke-width: .7; }
 .sk-zero { stroke: #6aa7e6; stroke-width: 1.1; }
 .sk-isobar { stroke: #bbb; stroke-width: .8; }
-.sk-t { fill: none; stroke: #d00000; stroke-width: 2.4; }
-.sk-td { fill: none; stroke: #0a8a2a; stroke-width: 2.4; }
-.sk-parcel { fill: none; stroke: #e08a00; stroke-width: 1.8; stroke-dasharray: 5 3; }
+.sk-line { fill: none; stroke-width: 2.4; stroke-linejoin: round; }
+.sk-line.obs { stroke-width: 1.9; }
+.sk-parcel { fill: none; stroke-width: 1.4; stroke-dasharray: 2 3; opacity: .85; }
 .sk-cape { fill: rgba(240, 150, 30, .28); stroke: none; }
-.sk-tdot { fill: #d00000; } .sk-tddot { fill: #0a8a2a; }
 .sk-lcl { stroke: #555; stroke-width: 1.4; }
-.sk-lbl { font-size: 10.5px; fill: #444; }
-.snd-sum { padding: 10px 12px; border-radius: var(--radius); font-weight: 700; margin-bottom: 8px; background: var(--soft); }
+.sk-lbl { font-size: 12px; fill: #444; }
+.snd-sum { padding: 8px 12px; border-radius: var(--radius); font-weight: 700; margin-bottom: 6px; background: var(--soft); }
 .snd-sum.c1 { background: #fff3c4; color: #5a4600; } .snd-sum.c2 { background: #ffd9b0; color: #6b3200; } .snd-sum.c3 { background: #ffc2c2; color: #7a0000; }
-.snd-row { display: grid; grid-template-columns: 1fr auto; gap: 0 10px; padding: 7px 2px; border-bottom: 1px solid var(--line); }
-.snd-name { font-weight: 700; } .snd-val { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; padding: 0 8px; border-radius: 8px; }
+.snd-warn { padding: 6px 12px; margin-bottom: 6px; border-radius: var(--radius); background: var(--soft); color: var(--muted); font-size: .9rem; }
+.snd-row { display: grid; grid-template-columns: minmax(0, 1fr) repeat(var(--n, 1), minmax(5.4em, auto)); gap: 0 8px; padding: 7px 2px; border-bottom: 1px solid var(--line); align-items: center; }
+.snd-head { border-bottom-width: 2px; padding: 4px 2px; }
+.snd-colh { font-weight: 800; text-align: center; }
+.snd-name { font-weight: 700; } .snd-val { font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; padding: 1px 6px; border-radius: 8px; font-size: .92rem; }
 .snd-val.c0 { background: #dff3e4; color: #0b5a22; } .snd-val.c1 { background: #fff3c4; color: #5a4600; }
 .snd-val.c2 { background: #ffd9b0; color: #6b3200; } .snd-val.c3 { background: #ffc2c2; color: #7a0000; }
 .snd-note { grid-column: 1 / -1; color: var(--muted); font-size: .82rem; line-height: 1.4; }
-.snd-extra { margin-top: 8px; display: grid; gap: 3px; font-size: .9rem; }
-.snd-extra div { display: flex; justify-content: space-between; gap: 10px; }
-.snd-extra span { color: var(--muted); }
+.snd-xhead { border-bottom: 0; padding-bottom: 0; margin-top: 6px; }
+.snd-ex { font-size: .9rem; padding: 3px 2px; border-bottom: 0; }
+.snd-ex > :first-child { color: var(--muted); }
+.snd-xv { text-align: center; font-weight: 700; font-size: .88rem; }
+.snd-foot { color: var(--muted); font-size: .82rem; line-height: 1.45; margin: 8px 0 0; }
 .snd-controls { margin: 10px 0 4px; }
 .snd-help { margin-top: 6px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 0 12px; }
 .snd-help summary { padding: 10px 0; font-weight: 600; cursor: pointer; }

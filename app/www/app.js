@@ -65,7 +65,7 @@ function dataBase() {
 }
 
 const state = {
-  snd: null,                 // the sounding window: {sc, r, mod, step, i, j, lat, lon}
+  snd: null,                 // the sounding window (see sndOpen)
   base: dataBase(),
   m: null,            // manifest
   model: localStorage.getItem("model") || "",
@@ -1524,9 +1524,17 @@ async function sndLoad(model, runId, step) {
   }
   return sndCache.get(key);
 }
+// Files of runs rendered before the dew point reached 200 hPa have no td500 / td300 / td200 planes: read them with that layout.
+function sndVars(sc, nv) {
+  if (nv === sc.vars.length) return sc.vars;
+  const old = sc.vars.filter((n) => !["td500", "td300", "td200"].includes(n));
+  if (nv === old.length) return old;
+  throw new Error("unknown layout");
+}
 function sndProfile(sc, g, i, j) {
+  const vars = sndVars(sc, g.nv);
   const val = (n) => {
-    const k = sc.vars.indexOf(n);
+    const k = vars.indexOf(n);
     if (k < 0) return null;
     const v = g.a[(k * g.ny + i) * g.nx + j];
     return v === SND_NA ? null : v / sc.scale[sndKind(n)];
@@ -1541,10 +1549,109 @@ function sndProfile(sc, g, i, j) {
   return pr;
 }
 
-// ---- the skew-T drawing (SVG)
-const SK = { W: 440, H: 516, L: 46, T: 28, PW: 300, PH: 440, PB: 1050, PT: 200, TMIN: -30, TMAX: 40, SKEW: 0.45, BX: 388 };
-const skY = (p) => SK.T + SK.PH * (Math.log(p) - Math.log(SK.PT)) / (Math.log(SK.PB) - Math.log(SK.PT));
-const skX = (tc, p) => SK.L + (tc - SK.TMIN) / (SK.TMAX - SK.TMIN) * SK.PW + (SK.T + SK.PH - skY(p)) * SK.SKEW;
+// ---- the data of the window: model profiles, and the radiosonde observations (sonde/, KMA 고층관측)
+const SND_MODELS = [
+  { id: "ifs", name: "IFS", t: "#d32f2f", td: "#2e7d32", dash: "" },
+  { id: "aifs", name: "AIFS", t: "#7b1fa2", td: "#1565c0", dash: "7 4" },
+];
+const SND_OBS = { id: "obs", name: "관측", t: "#111111", td: "#6b7280", dash: "" };
+const KT0 = 273.15;
+const tmMs = (tm) => parseRun(tm).getTime();                          // "YYYYMMDDHH" (UTC)
+const sonde = { idx: null, at: 0, files: new Map() };
+async function sondeIndex() {
+  if (sonde.idx && Date.now() - sonde.at < 300e3) return sonde.idx;
+  const j = await fetchJson("sonde/index.json");                        // 404 until the sonde workflow has run once
+  sonde.at = Date.now();
+  sonde.idx = j && j.stations && j.obs ? j : { stations: {}, obs: {} };
+  return sonde.idx;
+}
+function sondeLoad(stn, tm) {
+  const key = `${stn}/${tm}`;
+  if (!sonde.files.has(key)) {
+    const p = fetch(`${state.base}sonde/${stn}/${tm}.json`).then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); });
+    sonde.files.set(key, p);
+    p.catch(() => sonde.files.delete(key));
+  }
+  return sonde.files.get(key);
+}
+// <sonde-math>
+// value at pressure p from points sorted by p (descending) that all have `key`; null across a gap wider than maxRatio
+function interpGap(pts, p, key, maxRatio = 1.6) {
+  for (let i = 0; i < pts.length; i++) {
+    if (Math.abs(pts[i].p - p) < 0.5) return pts[i][key];
+    if (i + 1 < pts.length && p < pts[i].p && p > pts[i + 1].p) {
+      const a = pts[i], b = pts[i + 1];
+      if (a.p / b.p > maxRatio) return null;
+      return a[key] + (b[key] - a[key]) * Math.log(a.p / p) / Math.log(a.p / b.p);
+    }
+  }
+  return null;
+}
+// raw sonde file -> {pts: every reported level (K, m/s), pr: surface + the model's levels for analyse()}
+function sondeBuild(raw, levels) {
+  const rows = raw.p.map((p, k) => {
+    const dir = raw.wd[k], ws = raw.ws[k], w = dir != null && ws != null;
+    return { p, gh: raw.gh[k], t: raw.t[k] == null ? null : raw.t[k] + KT0, td: raw.td[k] == null ? null : raw.td[k] + KT0,
+      u: w ? -ws * Math.sin(dir * D2R) : null, v: w ? -ws * Math.cos(dir * D2R) : null };
+  }).sort((a, b) => b.p - a.p);
+  const col = (key) => rows.filter((q) => q[key] != null), T = col("t"), TD = col("td"), U = col("u"), V = col("v"), GH = col("gh");
+  if (!T.length) return null;
+  const sp = T[0].p, w0 = U.find((q) => sp - q.p <= 40);
+  const pr = { sp, t2: T[0].t, td2: TD.length && sp - TD[0].p <= 40 ? TD[0].td : T[0].t - 10, u10: w0 ? w0.u : 0, v10: w0 ? w0.v : 0, lev: [] };
+  for (const p of levels) {
+    if (p >= sp - 3) continue;
+    const t = interpGap(T, p, "t");
+    if (t == null) continue;
+    pr.lev.push({ p, t, td: interpGap(TD, p, "td"), u: interpGap(U, p, "u") ?? 0, v: interpGap(V, p, "v") ?? 0, gh: interpGap(GH, p, "gh") });
+  }
+  return { pts: rows, pr };
+}
+// </sonde-math>
+// the model grid point of a place (null outside the dotted box)
+function sndCell(sc, lon, lat) {
+  const [lon0, lon1, lat0, lat1] = sc.box, h = sc.step_deg;
+  if (lon < lon0 - h / 2 || lon > lon1 + h / 2 || lat < lat0 - h / 2 || lat > lat1 + h / 2) return null;
+  const nx = Math.round((lon1 - lon0) / h) + 1, ny = Math.round((lat1 - lat0) / h) + 1;
+  const j = Math.min(nx - 1, Math.max(0, Math.round((lon - lon0) / h))), i = Math.min(ny - 1, Math.max(0, Math.round((lat - lat0) / h)));
+  return { i, j, lat: lat0 + i * h, lon: lon0 + j * h };
+}
+// runs of a model that have a profile file for a valid time (UTC ms), newest first
+function sndRunsFor(id, valid) {
+  const mod = state.m.models.find((x) => x.id === id), out = [];
+  if (!mod) return out;
+  for (const r of mod.runs) {
+    const h = (valid - tmMs(r.run)) / 3600e3;
+    if (r.snd && Number.isInteger(h) && r.steps.includes(h)) out.push({ r, step: h });
+  }
+  return out.sort((a, b) => (a.r.run < b.r.run ? 1 : -1));
+}
+function sndResolve(S) {                       // which run each model shows at the window's valid time
+  S.res = {};
+  for (const sm of SND_MODELS) {
+    const runs = sndRunsFor(sm.id, S.valid);
+    let pick = runs.find((x) => x.r.run === S.run[sm.id]);
+    if (!pick) pick = (S.mode === "pt" && runs.find((x) => x.r.run === S.prim.run)) || runs[0];
+    S.res[sm.id] = { runs, pick: pick || null };
+  }
+}
+function sndValids(S) {                        // valid times (UTC ms, ascending) the ◀ ▶ buttons move through
+  if (S.mode === "stn") return (S.obsList || []).map(tmMs).sort((a, b) => a - b);
+  const set = new Set();
+  for (const sm of SND_MODELS) {
+    const p = S.res[sm.id].pick;
+    if (S.on[sm.id] && p) for (const h of p.r.steps) set.add(tmMs(p.r.run) + h * 3600e3);
+  }
+  if (!set.size) return [S.valid];
+  return [...set].sort((a, b) => a - b);
+}
+
+// ---- the skew-T drawing (SVG). The view is a window on the (skewed temperature, ln p) plane: zoom, pan and the level
+// buttons change the window and the SVG is drawn again, so labels, wind barbs and the clip stay where they are.
+const SK = { W: 480, H: 520, L: 46, T: 26, PW: 300, PH: 440, PB: 1050, K: 34, BX0: 376, BDX: 36 };
+const SK_DEF = { x0: -40, x1: 46, y0: Math.log(200), y1: Math.log(1050) };
+const SK_LIM = { x0: -110, x1: 80, y0: Math.log(100), y1: Math.log(1060), minY: 0.1 };
+const skX = (v, tc, p) => SK.L + (tc + SK.K * Math.log(SK.PB / p) - v.x0) / (v.x1 - v.x0) * SK.PW;
+const skY = (v, p) => SK.T + (Math.log(p) - v.y0) / (v.y1 - v.y0) * SK.PH;
 function barb(x, y, u, v) {                  // wind barb (kt): staff points to where the wind comes from
   const kt = Math.hypot(u, v) * 1.94384;
   if (kt < 2.5) return `<circle cx="${x}" cy="${y}" r="3" fill="none" stroke="currentColor"/>`;
@@ -1558,38 +1665,140 @@ function barb(x, y, u, v) {                  // wind barb (kt): staff points to 
   if (n >= 5) { if (pos === len) pos -= 4; const [a, b] = at(pos); s += `<line x1="${a}" y1="${b}" x2="${a + px * 4.5}" y2="${b + py * 4.5}" stroke="currentColor" stroke-width="1.3"/>`; }
   return s;
 }
-function skewTSvg(pr, an) {
-  const f = (n) => n.toFixed(1), pts = [{ p: pr.sp, t: pr.t2, td: pr.td2, u: pr.u10, v: pr.v10 }, ...pr.lev];
-  let s = `<svg viewBox="0 0 ${SK.W} ${SK.H}" role="img" aria-label="단열선도"><defs><clipPath id="sk-clip"><rect x="${SK.L}" y="${SK.T}" width="${SK.PW}" height="${SK.PH}"/></clipPath></defs>`;
-  s += `<rect x="${SK.L}" y="${SK.T}" width="${SK.PW}" height="${SK.PH}" class="sk-bg"/><g clip-path="url(#sk-clip)">`;
-  for (let tc = -120; tc <= 50; tc += 10) s += `<line x1="${f(skX(tc, SK.PB))}" y1="${f(skY(SK.PB))}" x2="${f(skX(tc, SK.PT))}" y2="${f(skY(SK.PT))}" class="${tc === 0 ? "sk-zero" : "sk-iso"}"/>`;
-  for (const p of [1000, 850, 700, 500, 400, 300, 250, 200]) s += `<line x1="${SK.L}" y1="${f(skY(p))}" x2="${SK.L + SK.PW}" y2="${f(skY(p))}" class="sk-isobar"/>`;
-  // CAPE area: where the surface parcel is warmer than the air around it
-  const env = [{ p: pr.sp, t: pr.t2 }, ...pr.lev.map((l) => ({ p: l.p, t: l.t }))], area = [];
-  for (const q of an.sb.path) { const te = interpLn(env, q.p, "t"); if (te != null && q.t > te && an.sb.lfc != null && q.p <= an.sb.lfc + 1e-6) area.push([q, te]); }
-  if (area.length > 1) {
-    const up = area.map(([q]) => `${f(skX(q.t - 273.15, q.p))},${f(skY(q.p))}`), dn = area.slice().reverse().map(([q, te]) => `${f(skX(te - 273.15, q.p))},${f(skY(q.p))}`);
-    s += `<polygon points="${up.join(" ")} ${dn.join(" ")}" class="sk-cape"/>`;
+function skTicks(v) {                         // isobars: the usual ones, every 50 hPa when zoomed in, every 25 hPa closer still
+  const span = v.y1 - v.y0, step = span < 0.5 ? 25 : span < 1.0 ? 50 : 0, out = [];
+  if (!step) return [1000, 850, 700, 500, 400, 300, 250, 200, 150, 100];
+  for (let p = 1000; p >= 100; p -= step) out.push(p);
+  return out;
+}
+function skPolys(v, pts, key, maxRatio) {     // polylines of one variable, broken where the levels are further apart than maxRatio
+  const out = [], f = (n) => n.toFixed(1);
+  let cur = [], prev = null;
+  for (const q of pts) {
+    if (q[key] == null) continue;
+    if (prev && prev.p / q.p > maxRatio) { if (cur.length > 1) out.push(cur); cur = []; }
+    cur.push(`${f(skX(v, q[key] - KT0, q.p))},${f(skY(v, q.p))}`);
+    prev = q;
   }
-  const line = (arr, cls) => (arr.length > 1 ? `<polyline points="${arr.map((q) => `${f(skX(q.c, q.p))},${f(skY(q.p))}`).join(" ")}" class="${cls}"/>` : "");
-  s += line(an.sb.path.map((q) => ({ p: q.p, c: q.t - 273.15 })), "sk-parcel");
-  s += line(pts.map((q) => ({ p: q.p, c: q.t - 273.15 })), "sk-t");
-  const tdPts = [];
-  for (const q of pts) { if (q.td == null) break; tdPts.push({ p: q.p, c: q.td - 273.15 }); }
-  s += line(tdPts, "sk-td");
-  for (const q of pts) s += `<circle cx="${f(skX(q.t - 273.15, q.p))}" cy="${f(skY(q.p))}" r="2.6" class="sk-tdot"/>`;
-  for (const q of tdPts) s += `<circle cx="${f(skX(q.c, q.p))}" cy="${f(skY(q.p))}" r="2.6" class="sk-tddot"/>`;
+  if (cur.length > 1) out.push(cur);
+  return out;
+}
+function skewTSvg(list, S) {
+  const v = S.view, f = (n) => n.toFixed(1), top = SK.T, bot = SK.T + SK.PH, pbot = Math.exp(v.y1);
+  let s = `<svg viewBox="0 0 ${SK.W} ${SK.H}" role="img" aria-label="단열선도"><defs><clipPath id="sk-clip"><rect x="${SK.L}" y="${top}" width="${SK.PW}" height="${SK.PH}"/></clipPath></defs>`;
+  s += `<rect x="${SK.L}" y="${top}" width="${SK.PW}" height="${SK.PH}" class="sk-bg"/><g clip-path="url(#sk-clip)">`;
+  const stepT = v.x1 - v.x0 < 20 ? 2 : v.x1 - v.x0 < 45 ? 5 : 10;
+  for (let tc = -150; tc <= 70; tc += stepT) s += `<line x1="${f(skX(v, tc, 1060))}" y1="${f(skY(v, 1060))}" x2="${f(skX(v, tc, 90))}" y2="${f(skY(v, 90))}" class="${tc === 0 ? "sk-zero" : "sk-iso"}"/>`;
+  const ticks = skTicks(v);
+  for (const p of ticks) s += `<line x1="${SK.L}" y1="${f(skY(v, p))}" x2="${SK.L + SK.PW}" y2="${f(skY(v, p))}" class="sk-isobar"/>`;
+  // CAPE area (one profile only): where the surface parcel is warmer than the air around it
+  if (list.length === 1) {
+    const sr = list[0], an = sr.an, env = [{ p: sr.pr.sp, t: sr.pr.t2 }, ...sr.pr.lev.map((l) => ({ p: l.p, t: l.t }))], area = [];
+    for (const q of an.sb.path) { const te = interpLn(env, q.p, "t"); if (te != null && q.t > te && an.sb.lfc != null && q.p <= an.sb.lfc + 1e-6) area.push([q, te]); }
+    if (area.length > 1) {
+      const up = area.map(([q]) => `${f(skX(v, q.t - KT0, q.p))},${f(skY(v, q.p))}`), dn = area.slice().reverse().map(([q, te]) => `${f(skX(v, te - KT0, q.p))},${f(skY(v, q.p))}`);
+      s += `<polygon points="${up.join(" ")} ${dn.join(" ")}" class="sk-cape"/>`;
+    }
+  }
+  if (S.parcel) for (const sr of list) {
+    const pp = sr.an.sb.path.map((q) => ({ p: q.p, t: q.t }));
+    for (const pl of skPolys(v, pp, "t", 99)) s += `<polyline points="${pl.join(" ")}" class="sk-parcel" style="stroke:${sr.tcol}"/>`;
+  }
+  for (const sr of list) {                    // dew point first, so the temperature stays on top
+    const gap = sr.obs ? 1.8 : 99, dash = sr.dash ? ` stroke-dasharray="${sr.dash}"` : "";
+    for (const pl of skPolys(v, sr.pts, "td", gap)) s += `<polyline points="${pl.join(" ")}" class="sk-line${sr.obs ? " obs" : ""}" style="stroke:${sr.dcol}"${dash}/>`;
+    for (const pl of skPolys(v, sr.pts, "t", 99)) s += `<polyline points="${pl.join(" ")}" class="sk-line${sr.obs ? " obs" : ""}" style="stroke:${sr.tcol}"${dash}/>`;
+    if (!sr.obs) for (const q of sr.pts) {
+      if (q.t != null) s += `<circle cx="${f(skX(v, q.t - KT0, q.p))}" cy="${f(skY(v, q.p))}" r="2.4" fill="${sr.tcol}"/>`;
+      if (q.td != null) s += `<circle cx="${f(skX(v, q.td - KT0, q.p))}" cy="${f(skY(v, q.p))}" r="2.4" fill="${sr.dcol}"/>`;
+    }
+  }
   s += `</g>`;
-  if (an.sb.lcl && an.sb.lcl.p > SK.PT && an.sb.lcl.p < pr.sp) {
-    const y = skY(an.sb.lcl.p);
-    s += `<line x1="${SK.L}" y1="${f(y)}" x2="${SK.L + 26}" y2="${f(y)}" class="sk-lcl"/><text x="${SK.L + 29}" y="${f(y + 4)}" class="sk-lbl">LCL</text>`;
+  if (list.length === 1) {
+    const l = list[0].an.sb.lcl, y = l && skY(v, l.p);
+    if (l && l.p < list[0].pr.sp && y > top && y < bot) s += `<line x1="${SK.L}" y1="${f(y)}" x2="${SK.L + 26}" y2="${f(y)}" class="sk-lcl"/><text x="${SK.L + 29}" y="${f(y + 4)}" class="sk-lbl">LCL</text>`;
   }
-  for (const p of [1000, 850, 700, 500, 400, 300, 200]) s += `<text x="${SK.L - 5}" y="${f(skY(p) + 4)}" class="sk-lbl" text-anchor="end">${p}</text>`;
-  for (let tc = -30; tc <= 40; tc += 10) s += `<text x="${f(skX(tc, SK.PB))}" y="${SK.T + SK.PH + 15}" class="sk-lbl" text-anchor="middle">${tc}</text>`;
-  s += `<text x="${SK.L + SK.PW / 2}" y="${SK.T + SK.PH + 32}" class="sk-lbl" text-anchor="middle">기온 (°C, 아래 눈금 기준 · 선이 오른쪽으로 기울어 있어요)</text>`;
-  s += `<text x="${SK.L - 30}" y="${SK.T - 8}" class="sk-lbl">hPa</text><text x="${SK.BX - 22}" y="${SK.T - 8}" class="sk-lbl">바람(kt)</text>`;
-  for (const q of pts) s += `<g class="sk-barb">${barb(SK.BX, skY(q.p), q.u, q.v)}</g>`;
+  for (const p of ticks) { const y = skY(v, p); if (y > top - 2 && y < bot + 2) s += `<text x="${SK.L - 5}" y="${f(y + 4)}" class="sk-lbl" text-anchor="end">${p}</text>`; }
+  for (let tc = -150; tc <= 70; tc += stepT) {                  // temperature scale along the bottom edge of the window
+    const x = skX(v, tc, pbot);
+    if (x >= SK.L - 1 && x <= SK.L + SK.PW + 1) s += `<text x="${f(x)}" y="${bot + 15}" class="sk-lbl" text-anchor="middle">${tc}</text>`;
+  }
+  s += `<text x="${SK.L + SK.PW / 2}" y="${bot + 33}" class="sk-lbl" text-anchor="middle">기온 (°C · 선은 오른쪽으로 기울어 있어요, 아래 눈금 기준)</text>`;
+  s += `<text x="${SK.L - 30}" y="${top - 8}" class="sk-lbl">hPa</text><text x="${SK.BX0 - 14}" y="${top - 14}" class="sk-lbl">바람(kt)</text>`;
+  list.forEach((sr, ci) => {                  // wind barbs, one column per profile, thinned to one per 20 px
+    const x = SK.BX0 + ci * SK.BDX;
+    s += `<text x="${x}" y="${top - 3}" class="sk-lbl" text-anchor="middle" style="fill:${sr.tcol}">${sr.name}</text>`;
+    let last = -1e9;
+    for (const q of sr.pts) {
+      if (q.u == null) continue;
+      const y = skY(v, q.p);
+      if (y < top + 6 || y > bot - 2 || Math.abs(y - last) < 20) continue;
+      last = y;
+      s += `<g class="sk-barb" style="color:${sr.tcol}">${barb(x, y, q.u, q.v)}</g>`;
+    }
+  });
   return s + "</svg>";
+}
+function sndClamp(v) {
+  const ys = v.y1 - v.y0, xs = v.x1 - v.x0;
+  if (v.y0 < SK_LIM.y0) { v.y0 = SK_LIM.y0; v.y1 = v.y0 + ys; }
+  if (v.y1 > SK_LIM.y1) { v.y1 = SK_LIM.y1; v.y0 = v.y1 - ys; }
+  if (v.x0 < SK_LIM.x0) { v.x0 = SK_LIM.x0; v.x1 = v.x0 + xs; }
+  if (v.x1 > SK_LIM.x1) { v.x1 = SK_LIM.x1; v.x0 = v.x1 - xs; }
+}
+function sndDraw() {                          // the chart again from the loaded profiles (zoom / pan: no new download)
+  const S = state.snd;
+  if (!S || S.raf) return;
+  S.raf = requestAnimationFrame(() => {
+    S.raf = 0;
+    if (state.snd === S) $("snd-chart").innerHTML = S.list.length ? skewTSvg(S.list, S) : `<div class="snd-empty">${S.empty || ""}</div>`;
+  });
+}
+function sndZoom(factor, fx = 0.5, fy = 0.5) {   // fx, fy: the fixed point as a fraction of the plot (0..1)
+  const S = state.snd;
+  if (!S) return;
+  const v = S.view, xs = v.x1 - v.x0, ys = v.y1 - v.y0, nys = Math.min(SK_LIM.y1 - SK_LIM.y0, Math.max(SK_LIM.minY, ys / factor)), k = nys / ys;
+  const px = v.x0 + fx * xs, py = v.y0 + fy * ys;
+  v.x1 = px + (1 - fx) * xs * k; v.x0 = px - fx * xs * k; v.y1 = py + (1 - fy) * nys; v.y0 = py - fy * nys;
+  sndClamp(v);
+  sndDraw();
+}
+function sndPan(dx, dy) {                     // dx, dy: fractions of the plot (right / down)
+  const S = state.snd;
+  if (!S) return;
+  const v = S.view, xs = v.x1 - v.x0, ys = v.y1 - v.y0;
+  v.x0 += dx * xs; v.x1 += dx * xs; v.y0 += dy * ys; v.y1 += dy * ys;
+  sndClamp(v);
+  sndDraw();
+}
+function sndGestures(box) {                   // wheel, drag and pinch on the chart
+  const pts = new Map();
+  const geom = () => { const sv = box.querySelector("svg"); if (!sv) return null; const r = sv.getBoundingClientRect(); return { r, k: r.width / SK.W }; };
+  const frac = (g, cx, cy) => [Math.min(1, Math.max(0, ((cx - g.r.left) / g.k - SK.L) / SK.PW)), Math.min(1, Math.max(0, ((cy - g.r.top) / g.k - SK.T) / SK.PH))];
+  box.addEventListener("wheel", (e) => {
+    const g = geom();
+    if (!g || !state.snd) return;
+    e.preventDefault();
+    const [fx, fy] = frac(g, e.clientX, e.clientY);
+    sndZoom(Math.exp(-e.deltaY * 0.0015), fx, fy);
+  }, { passive: false });
+  box.addEventListener("pointerdown", (e) => { box.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); });
+  box.addEventListener("pointermove", (e) => {
+    const old = pts.get(e.pointerId), g = geom();
+    if (!old || !g || !state.snd) return;
+    const before = [...pts.values()].map((p) => ({ ...p }));
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 1) sndPan(-(e.clientX - old.x) / g.k / SK.PW, -(e.clientY - old.y) / g.k / SK.PH);
+    else if (pts.size === 2) {
+      const now = [...pts.values()], d0 = Math.hypot(before[0].x - before[1].x, before[0].y - before[1].y), d1 = Math.hypot(now[0].x - now[1].x, now[0].y - now[1].y);
+      const [fx, fy] = frac(g, (now[0].x + now[1].x) / 2, (now[0].y + now[1].y) / 2);
+      if (d0 > 4) sndZoom(d1 / d0, fx, fy);
+    }
+  });
+  const up = (e) => pts.delete(e.pointerId);
+  box.addEventListener("pointerup", up);
+  box.addEventListener("pointercancel", up);
+  box.addEventListener("dblclick", () => { if (state.snd) { Object.assign(state.snd.view, SK_DEF); sndDraw(); } });
 }
 
 // ---- the instability numbers, in words for non-experts
@@ -1599,18 +1808,25 @@ const rateLi = (v) => (v >= 0 ? 0 : v > -3 ? 1 : v > -6 ? 2 : 3);
 const rateSsi = (v) => (v > 3 ? 0 : v > 0 ? 1 : v > -3 ? 2 : 3);
 const rateK = (v) => (v < 20 ? 0 : v < 30 ? 1 : v < 35 ? 2 : 3);
 const rateTt = (v) => (v < 44 ? 0 : v < 50 ? 1 : v < 55 ? 2 : 3);
-const SND_WORD = [["안정", "거의 안정"], ["약간 불안정", "조금 불안정"], ["불안정", "불안정"], ["매우 불안정", "매우 불안정"]];
-function sndIndexRows(an) {
-  const n0 = (v, d = 0) => (v == null ? "–" : v.toFixed(d)), rows = [];
-  const add = (label, value, cls, note) => rows.push({ label, value, cls, note });
-  add("CAPE (지상 공기)", `${n0(an.cape)} J/kg`, rateCape(an.cape), "지면의 공기가 떠올랐을 때 받는 상승 에너지. 클수록 소나기·뇌우가 크게 자랄 수 있어요.");
-  if (an.mu.cape > an.cape + 50) add(`CAPE (가장 불안정 · ${an.mu.name})`, `${n0(an.mu.cape)} J/kg`, rateCape(an.mu.cape), "925·850 hPa 공기까지 후보로 본 가장 큰 값.");
-  add("CIN (뚜껑)", an.cin ? `${n0(an.cin)} J/kg` : "없음", an.cape < 100 || an.cin < -100 ? 0 : an.cin < -25 ? 1 : 2, "공기가 떠오르기 전에 넘어야 하는 장벽. 절댓값이 크면 소나기가 잘 안 생겨요.");
-  if (an.li != null) add("LI (상승지수)", `${n0(an.li, 1)} °C`, rateLi(an.li), "500 hPa에서 (주변 기온 − 떠오른 공기 기온). 음수일수록 불안정해요.");
-  if (an.ssi != null) add("SSI (쇼월터)", `${n0(an.ssi, 1)} °C`, rateSsi(an.ssi), "850 hPa 공기를 500 hPa까지 올렸을 때의 같은 비교.");
-  if (an.k != null) add("K 지수", n0(an.k, 1), rateK(an.k), "아래층 습기와 위아래 기온 차로 보는 뇌우 가능성. 클수록 가능성이 높아요.");
-  if (an.tt != null) add("TT (토탈토탈스)", n0(an.tt, 1), rateTt(an.tt), "850·500 hPa 기온과 이슬점으로 보는 불안정. 44 이상이면 뇌우 가능.");
-  return rows;
+const SND_ROWS = [                            // id, name, note (the value and its colour come from the analysis)
+  ["cape", "CAPE (지상 공기)", "지면의 공기가 떠올랐을 때 받는 상승 에너지. 클수록 소나기·뇌우가 크게 자랄 수 있어요."],
+  ["mu", "CAPE (가장 불안정한 층)", "925·850 hPa 공기까지 후보로 본 가장 큰 값."],
+  ["cin", "CIN (뚜껑)", "공기가 떠오르기 전에 넘어야 하는 장벽. 절댓값이 크면 소나기가 잘 안 생겨요."],
+  ["li", "LI (상승지수)", "500 hPa에서 (주변 기온 − 떠오른 공기 기온). 음수일수록 불안정해요."],
+  ["ssi", "SSI (쇼월터)", "850 hPa 공기를 500 hPa까지 올렸을 때의 같은 비교."],
+  ["k", "K 지수", "아래층 습기와 위아래 기온 차로 보는 뇌우 가능성. 클수록 가능성이 높아요."],
+  ["tt", "TT (토탈토탈스)", "850·500 hPa 기온과 이슬점으로 보는 불안정. 44 이상이면 뇌우 가능."],
+];
+function sndIndexCells(an) {                  // {id: {text, cls}} of one analysis
+  const n0 = (v, d = 0) => v.toFixed(d), out = {};
+  out.cape = { text: `${n0(an.cape)} J/kg`, cls: rateCape(an.cape) };
+  out.mu = { text: `${n0(an.mu.cape)} J/kg (${an.mu.name})`, cls: rateCape(an.mu.cape), show: an.mu.cape > an.cape + 50 };
+  out.cin = { text: an.cin ? `${n0(an.cin)} J/kg` : "없음", cls: an.cape < 100 || an.cin < -100 ? 0 : an.cin < -25 ? 1 : 2 };
+  if (an.li != null) out.li = { text: `${n0(an.li, 1)} °C`, cls: rateLi(an.li) };
+  if (an.ssi != null) out.ssi = { text: `${n0(an.ssi, 1)} °C`, cls: rateSsi(an.ssi) };
+  if (an.k != null) out.k = { text: n0(an.k, 1), cls: rateK(an.k) };
+  if (an.tt != null) out.tt = { text: n0(an.tt, 1), cls: rateTt(an.tt) };
+  return out;
 }
 function sndExtras(pr, an) {
   const out = [];
@@ -1618,7 +1834,7 @@ function sndExtras(pr, an) {
   if (an.frz) out.push(["0 °C 층 높이", an.frz.ground ? "지면이 이미 0 °C 이하" : `약 ${Math.round(an.frz.gpm / 10) * 10} m (해발)`]);
   if (an.lapse != null) out.push(["850–500 hPa 기온감률", `${an.lapse.toFixed(1)} °C/km`]);
   if (an.shear != null) out.push(["바람 차 (지상~500 hPa)", `${an.shear.toFixed(0)} m/s`]);
-  if (an.zsfc != null) out.push(["모델 지면 높이", `${Math.round(an.zsfc)} m · 기압 ${pr.sp.toFixed(0)} hPa`]);
+  if (an.zsfc != null) out.push(["지면 높이 · 기압", `${Math.round(an.zsfc)} m · ${pr.sp.toFixed(0)} hPa`]);
   return out;
 }
 function sndSummary(an) {
@@ -1629,49 +1845,196 @@ function sndSummary(an) {
     "매우 불안정해요. 강한 소나기·뇌우가 생길 수 있는 환경이에요."][lv];
   return { lv, txt };
 }
+function sndTable(list) {                     // one column per profile
+  const cells = list.map((sr) => sndIndexCells(sr.an)), ex = list.map((sr) => Object.fromEntries(sndExtras(sr.pr, sr.an)));
+  const head = list.length > 1 ? `<div class="snd-row snd-head"><div></div>${list.map((sr) => `<div class="snd-colh" style="color:${sr.tcol}">${sr.name}</div>`).join("")}</div>` : "";
+  let h = `<div class="snd-tbl" style="--n:${list.length}">${head}`;
+  for (const [id, name, note] of SND_ROWS) {
+    if (id === "mu" ? !cells.some((c) => c.mu.show) : !cells.some((c) => c[id])) continue;
+    h += `<div class="snd-row"><div class="snd-name">${name}</div>${cells.map((c) => (c[id] ? `<div class="snd-val c${c[id].cls}">${c[id].text}</div>` : `<div class="snd-val">–</div>`)).join("")}<div class="snd-note">${note}</div></div>`;
+  }
+  const labels = [];
+  for (const e of ex) for (const k of Object.keys(e)) if (!labels.includes(k)) labels.push(k);
+  h += `<div class="snd-row snd-xhead"><div class="snd-name">그 밖의 값</div></div>`;
+  for (const k of labels) h += `<div class="snd-row snd-ex"><div>${k}</div>${ex.map((e) => `<div class="snd-xv">${e[k] ?? "–"}</div>`).join("")}</div>`;
+  return h + "</div>";
+}
 
 // ---- the window
-const snd = { lon: null, lat: null, domain: null, tap: null };
-async function showSounding() {
-  const av = state.snd;
+const snd = { lon: null, lat: null, domain: null };
+function sndOpen(mode, pt) {                  // from a click on the picture (mode "pt") or from the 고층 지점 button
+  const av = sndAvailable();
   if (!av) return;
-  const { sc, r, mod, i, j, lat, lon } = av;
-  $("snd-body").classList.add("busy");
-  const valid = addH(parseRun(r.run), av.step);
-  $("snd-title").textContent = `단열선도 · ${mod.label} ${runShort(r.run)} 런`;
-  $("snd-sub").textContent = `${fmtKst(valid)} (+${av.step}h) · ${lat.toFixed(2)}°N ${lon.toFixed(2)}°E 에서 가장 가까운 격자점`;
-  const k = r.steps.indexOf(av.step);
-  $("snd-prev").disabled = k <= 0;
-  $("snd-next").disabled = k >= r.steps.length - 1;
-  try {
-    const g = await sndLoad(mod.id, r.run, av.step);
-    if (state.snd !== av) return;                        // another point / time was chosen meanwhile
-    const pr = sndProfile(sc, g, i, j);
-    if (!pr) throw new Error("no data");
-    const an = analyse(pr), sum = sndSummary(an);
-    $("snd-chart").innerHTML = skewTSvg(pr, an);
-    $("snd-sum").className = "snd-sum c" + sum.lv;
-    $("snd-sum").textContent = sum.txt;
-    const rows = sndIndexRows(an);
-    $("snd-idx").innerHTML = rows.map((x) => `<div class="snd-row"><div class="snd-name">${x.label}</div>
-      <div class="snd-val c${x.cls}">${x.value}</div><div class="snd-note">${x.note}</div></div>`).join("")
-      + `<div class="snd-extra">${sndExtras(pr, an).map(([a, b]) => `<div><span>${a}</span><b>${b}</b></div>`).join("")}</div>`;
-    $("snd-body").classList.remove("busy");
-  } catch (e) {
-    console.warn("단열선도 실패", e);
-    $("snd-chart").textContent = "이 시각의 단열선도를 불러오지 못했어요.";
-    $("snd-idx").innerHTML = "";
-    $("snd-sum").textContent = "";
-    $("snd-body").classList.remove("busy");
-  }
+  stop();
+  const S = {
+    sc: av.sc, mode, pt: pt || null, prim: { id: av.mod.id, run: av.r.run }, valid: tmMs(av.r.run) + state.step * 3600e3, ptValid: null,
+    on: { ifs: av.mod.id === "ifs", aifs: av.mod.id === "aifs" }, run: {}, res: {}, stn: null, stnList: [], obsList: null, obsTm: null, obsOn: true,
+    view: { ...SK_DEF }, parcel: true, seq: 0, raf: 0, list: [], empty: "",
+  };
+  state.snd = S;
+  snd.domain = av.domain;
+  snd.lon = pt ? pt.lon : null; snd.lat = pt ? pt.lat : null;
+  sndRefresh();
+  if (!$("snd-dlg").open) $("snd-dlg").showModal();
+  sndUpdate();
 }
-function sndStep(d) {
-  const av = state.snd;
-  if (!av) return;
-  const k = av.r.steps.indexOf(av.step) + d;
-  if (k < 0 || k >= av.r.steps.length) return;
-  av.step = av.r.steps[k];
-  showSounding();
+async function sndStnPrep(S) {                // station list and observation time of the 고층 지점 tab
+  const idx = await sondeIndex();
+  if (state.snd !== S) return;
+  S.idx = idx;
+  S.stnList = Object.keys(idx.obs).filter((id) => idx.obs[id].length && idx.stations[id] && sndCell(S.sc, idx.stations[id].lon, idx.stations[id].lat))
+    .sort((a, b) => idx.stations[a].ko.localeCompare(idx.stations[b].ko, "ko"));
+  if (!S.stnList.length) { S.stn = null; S.obsList = []; S.obsTm = null; return; }
+  if (!S.stn || !S.stnList.includes(S.stn)) {
+    let best = S.stnList[0], bd = 1e9;
+    if (S.pt) for (const id of S.stnList) {      // the station nearest to the clicked point
+      const st = idx.stations[id], d = Math.hypot((st.lon - S.pt.lon) * Math.cos(S.pt.lat * D2R), st.lat - S.pt.lat);
+      if (d < bd) { bd = d; best = id; }
+    }
+    S.stn = best; S.obsTm = null;
+  }
+  S.obsList = idx.obs[S.stn];                    // newest first
+  if (!S.obsTm || !S.obsList.includes(S.obsTm)) {
+    S.obsTm = S.obsList.reduce((a, b) => (Math.abs(tmMs(b) - S.valid) < Math.abs(tmMs(a) - S.valid) ? b : a), S.obsList[0]);
+  }
+  S.valid = tmMs(S.obsTm);
+}
+function sndCellNow(S) {
+  if (S.mode === "stn") { const st = S.idx && S.stn && S.idx.stations[S.stn]; return st ? sndCell(S.sc, st.lon, st.lat) : null; }
+  return S.pt;
+}
+function sndRenderHead(S) {                   // title, tabs, station pickers and the model buttons with their run selects
+  const valid = new Date(S.valid), cell = sndCellNow(S);
+  document.querySelectorAll("#snd-tabs button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.mode === S.mode)));
+  $("snd-stn").hidden = S.mode !== "stn";
+  let where = "";
+  if (S.mode === "stn") {
+    const st = S.idx && S.stn && S.idx.stations[S.stn];
+    where = st ? `${st.ko}(${S.stn}) 고층 관측` + (cell ? ` · 모델은 가장 가까운 격자점` : "") : "";
+  } else where = cell ? `${cell.lat.toFixed(2)}°N ${cell.lon.toFixed(2)}°E 에서 가장 가까운 격자점` : "";
+  $("snd-sub").textContent = `${fmtKst(valid)} (${fmtUtc(valid)})${where ? " · " + where : ""}`;
+  const v = sndValids(S);
+  $("snd-prev").disabled = !v.some((x) => x < S.valid);
+  $("snd-next").disabled = !v.some((x) => x > S.valid);
+  if (S.mode === "stn") {
+    const idx = S.idx || { stations: {}, obs: {} };
+    $("snd-stn-sel").innerHTML = S.stnList.map((id) => `<option value="${id}"${id === S.stn ? " selected" : ""}>${idx.stations[id].ko} (${id})</option>`).join("");
+    $("snd-obs-sel").innerHTML = (S.obsList || []).map((tm) => { const d = new Date(tmMs(tm)); return `<option value="${tm}"${tm === S.obsTm ? " selected" : ""}>${fmtKst(d)} · ${fmtUtc(d)}</option>`; }).join("");
+    $("snd-stn-sel").disabled = $("snd-obs-sel").disabled = !S.stnList.length;
+    $("snd-stn-msg").textContent = S.stnList.length ? "" : "고층 관측 자료가 아직 없어요. 관측은 하루 두세 번(09·21시 중심), 관측 후 약 1시간 뒤부터 올라와요.";
+  }
+  let h = SND_MODELS.map((sm) => {
+    const res = S.res[sm.id], on = S.on[sm.id];
+    const opts = res.runs.length
+      ? res.runs.map((x) => `<option value="${x.r.run}"${res.pick && x.r.run === res.pick.r.run ? " selected" : ""}>${runShort(x.r.run)} 런 · +${x.step}h</option>`).join("")
+      : `<option>이 시각 자료 없음</option>`;
+    return `<div class="snd-ser${on ? " on" : ""}"><button type="button" class="snd-tog" data-tog="${sm.id}" aria-pressed="${on}"><i style="background:${sm.t}"></i><i style="background:${sm.td}"></i>${sm.name}</button>`
+      + `<select data-run="${sm.id}" aria-label="${sm.name} 발표 런"${on && res.runs.length ? "" : " disabled"}>${opts}</select></div>`;
+  }).join("");
+  if (S.mode === "stn") h += `<div class="snd-ser${S.obsOn ? " on" : ""}"><button type="button" class="snd-tog" data-tog="obs" aria-pressed="${S.obsOn}"><i style="background:${SND_OBS.t}"></i><i style="background:${SND_OBS.td}"></i>관측</button></div>`;
+  $("snd-series").innerHTML = h;
+  $("snd-parcel").checked = S.parcel;
+}
+async function sndUpdate() {                  // (re)load what the window shows
+  const S = state.snd;
+  if (!S) return;
+  const seq = ++S.seq;
+  sndResolve(S);
+  if (S.mode === "stn") { await sndStnPrep(S); if (state.snd !== S || seq !== S.seq) return; sndResolve(S); }
+  sndRenderHead(S);
+  const cell = sndCellNow(S);
+  S.list = [];
+  if (!cell) {
+    S.empty = S.mode === "stn" ? "고를 수 있는 고층 관측소가 없어요." : "지도의 점선 상자 안을 눌러 지점을 고르면 여기에 나와요.";
+    $("snd-sum").innerHTML = ""; $("snd-idx").innerHTML = "";
+    sndDraw();
+    return;
+  }
+  $("snd-body").classList.add("busy");
+  const jobs = [];
+  for (const sm of SND_MODELS) {
+    if (!S.on[sm.id]) continue;
+    const pick = S.res[sm.id].pick;
+    jobs.push((async () => {
+      if (!pick) return { err: `${sm.name}: 이 시각 자료가 없어요${sm.id === "aifs" ? " (AIFS는 6시간 간격)" : ""}` };
+      try {
+        const pr = sndProfile(S.sc, await sndLoad(sm.id, pick.r.run, pick.step), cell.i, cell.j);
+        if (!pr) throw new Error("no data");
+        return { key: sm.id, name: sm.name, tcol: sm.t, dcol: sm.td, dash: sm.dash, pts: [{ p: pr.sp, t: pr.t2, td: pr.td2, u: pr.u10, v: pr.v10 }, ...pr.lev], pr, an: analyse(pr) };
+      } catch (e) { console.warn("단열선도", e); return { err: `${sm.name}: 불러오지 못했어요` }; }
+    })());
+  }
+  if (S.mode === "stn" && S.obsOn && S.stn && S.obsTm) {
+    jobs.push((async () => {
+      try {
+        const b = sondeBuild(await sondeLoad(S.stn, S.obsTm), S.sc.levels);
+        if (!b) throw new Error("no data");
+        return { key: "obs", name: SND_OBS.name, tcol: SND_OBS.t, dcol: SND_OBS.td, dash: "", obs: true, pts: b.pts, pr: b.pr, an: analyse(b.pr) };
+      } catch (e) { console.warn("고층 관측", e); return { err: "관측: 불러오지 못했어요" }; }
+    })());
+  }
+  const out = await Promise.all(jobs);
+  if (state.snd !== S || seq !== S.seq) return;
+  S.list = out.filter((x) => !x.err);
+  S.empty = out.filter((x) => x.err).map((x) => x.err).join(" · ") || "켜진 자료가 없어요.";
+  $("snd-body").classList.remove("busy");
+  const errs = out.filter((x) => x.err).map((x) => x.err);
+  $("snd-sum").innerHTML = S.list.map((sr) => {
+    const m = sndSummary(sr.an);
+    return `<div class="snd-sum c${m.lv}">${S.list.length > 1 ? `<b style="color:${sr.tcol}">${sr.name}</b> ` : ""}${m.txt}</div>`;
+  }).join("") + errs.map((e) => `<div class="snd-warn">${e}</div>`).join("");
+  $("snd-idx").innerHTML = S.list.length ? sndTable(S.list)
+    + (S.list.some((x) => x.obs) ? `<p class="snd-foot">관측값도 모델과 같은 조건(지상과 925·850·700·500·300·200 hPa)만 골라 계산했어요. 높은 층의 이슬점은 관측이 없을 때가 많아요.</p>` : "") : "";
+  sndDraw();
+}
+function sndMove(d) {
+  const S = state.snd;
+  if (!S) return;
+  const v = sndValids(S), nv = d > 0 ? v.find((x) => x > S.valid) : [...v].reverse().find((x) => x < S.valid);
+  if (nv == null) return;
+  S.valid = nv;
+  if (S.mode === "stn") S.obsTm = (S.obsList || []).find((tm) => tmMs(tm) === nv) || S.obsTm;
+  sndUpdate();
+}
+function sndWire() {                          // the window's buttons
+  const S = () => state.snd;
+  $("snd-close").onclick = () => $("snd-dlg").close();
+  $("snd-prev").onclick = () => sndMove(-1);
+  $("snd-next").onclick = () => sndMove(1);
+  $("snd-open").onclick = () => sndOpen("stn", null);
+  $("snd-zin").onclick = () => sndZoom(1.4);
+  $("snd-zout").onclick = () => sndZoom(1 / 1.4);
+  $("snd-up").onclick = () => sndPan(0, -0.3);
+  $("snd-down").onclick = () => sndPan(0, 0.3);
+  $("snd-reset").onclick = () => { if (S()) { Object.assign(S().view, SK_DEF); sndDraw(); } };
+  $("snd-parcel").onchange = (e) => { if (S()) { S().parcel = e.target.checked; sndDraw(); } };
+  $("snd-tabs").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-mode]"), s = S();
+    if (!b || !s || b.dataset.mode === s.mode) return;
+    if (s.mode === "pt") s.ptValid = s.valid;
+    s.mode = b.dataset.mode;
+    if (s.mode === "pt" && s.ptValid != null) s.valid = s.ptValid;
+    sndUpdate();
+  });
+  $("snd-series").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-tog]"), s = S();
+    if (!b || !s) return;
+    const id = b.dataset.tog, key = id === "obs" ? "obsOn" : null, now = key ? s.obsOn : s.on[id];
+    const active = SND_MODELS.filter((m) => s.on[m.id]).length + (s.mode === "stn" && s.obsOn ? 1 : 0);
+    if (now && active <= 1) { toast("하나는 켜 두어야 해요."); return; }
+    if (key) s.obsOn = !now; else s.on[id] = !now;
+    sndUpdate();
+  });
+  $("snd-series").addEventListener("change", (e) => {
+    const sel = e.target.closest("select[data-run]"), s = S();
+    if (!sel || !s) return;
+    s.run[sel.dataset.run] = sel.value;
+    sndUpdate();
+  });
+  $("snd-stn-sel").onchange = (e) => { const s = S(); if (s) { s.stn = e.target.value; s.obsTm = null; sndUpdate(); } };
+  $("snd-obs-sel").onchange = (e) => { const s = S(); if (s) { s.obsTm = e.target.value; s.valid = tmMs(s.obsTm); sndUpdate(); } };
+  sndGestures($("snd-chart"));
+  $("snd-dlg").addEventListener("close", () => { state.snd = null; snd.lon = snd.lat = null; sndRefresh(); });
 }
 function toast(msg) {
   const t = $("toast");
@@ -1689,26 +2052,20 @@ function onPictureTap(cx, cy) {                // a click / tap on the picture
   const [ax, ay, aw, ah] = av.map.ax;
   const u = (fx * av.map.w - ax) / aw, v = (fy * av.map.h - ay) / ah;
   if (fx < 0 || fx > 1 || fy < 0 || fy > 1 || u < 0 || u > 1 || v < 0 || v > 1) return;
-  const { lon, lat } = mapToLonLat(av.map, u, v), [lon0, lon1, lat0, lat1] = av.sc.box, h = av.sc.step_deg;
-  if (lon < lon0 - h / 2 || lon > lon1 + h / 2 || lat < lat0 - h / 2 || lat > lat1 + h / 2) {
+  const { lon, lat } = mapToLonLat(av.map, u, v), cell = sndCell(av.sc, lon, lat);
+  if (!cell) {
     toast("점선 상자(한국 근처) 안을 눌러 주세요. 거기에서만 단열선도를 볼 수 있어요.");
     return;
   }
-  const nx = Math.round((lon1 - lon0) / h) + 1, ny = Math.round((lat1 - lat0) / h) + 1;
-  const j = Math.min(nx - 1, Math.max(0, Math.round((lon - lon0) / h))), i = Math.min(ny - 1, Math.max(0, Math.round((lat - lat0) / h)));
-  stop();
-  state.snd = { sc: av.sc, r: av.r, mod: av.mod, step: state.step, i, j, lat: lat0 + i * h, lon: lon0 + j * h };
-  snd.lon = state.snd.lon; snd.lat = state.snd.lat; snd.domain = av.domain;
-  sndRefresh();
-  if (!$("snd-dlg").open) $("snd-dlg").showModal();
-  showSounding();
+  sndOpen("pt", cell);
 }
-function sndRefresh() {                        // cursor hint + the marker of the chosen point on the picture
+function sndRefresh() {                        // cursor hint, the 고층 지점 button and the marker of the chosen point on the picture
   const av = sndAvailable(), viewer = $("viewer"), mk = $("snd-marker");
   viewer.classList.toggle("snd", !!av);
   $("snd-hint").hidden = !av;
+  $("snd-open").hidden = !av;
   if (!av || snd.lon == null || snd.domain !== av.domain) { mk.hidden = true; return; }
-  const pic = pictureRect(), img = $("img-base");
+  const pic = pictureRect();
   if (!pic) { mk.hidden = true; return; }
   const m = lonLatToMap(av.map, snd.lon, snd.lat), [ax, ay, aw, ah] = av.map.ax;
   const fx = (ax + m.u * aw) / av.map.w, fy = (ay + m.v * ah) / av.map.h;
@@ -1846,10 +2203,7 @@ function wire() {
   $("wpsh").onchange = (e) => { state.wpsh = e.target.checked; localStorage.setItem("wpsh", state.wpsh ? "1" : "0"); render(); };
   $("compare").onclick = openCompare;
   $("cmp-close").onclick = closeCompare;
-  $("snd-close").onclick = () => $("snd-dlg").close();
-  $("snd-prev").onclick = () => sndStep(-1);
-  $("snd-next").onclick = () => sndStep(1);
-  $("snd-dlg").addEventListener("close", () => { state.snd = null; snd.lon = snd.lat = null; sndRefresh(); });
+  sndWire();
   window.addEventListener("resize", sndRefresh);
   $("cmp-prev").onclick = () => { cmpStop(); state.cmp.idx -= 1; cmpRender(); };
   $("cmp-next").onclick = () => { cmpStop(); state.cmp.idx += 1; cmpRender(); };
