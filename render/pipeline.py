@@ -17,7 +17,7 @@ import time
 import numpy as np
 
 from . import config as config_mod
-from . import derive, encode, fetch, grib, plot
+from . import derive, encode, fetch, grib, plot, sounding
 
 log = logging.getLogger(__name__)
 
@@ -129,6 +129,8 @@ def compare_charts(cfg: dict, pool, run: dt.datetime, gdir: pathlib.Path, rdir: 
 def render_step(run_s: str, step: int, grib_path: str, tp_prev_path: str | None, outdir: str) -> dict:
     """Worker: render all charts of one step, write images, delete the GRIB inputs."""
     cfg = _CFG
+    if sounding.enabled(cfg):
+        cfg = dict(cfg, _sounding_box=True)               # dotted Korea frame on the maps (plot.Frame)
     run = dt.datetime.strptime(run_s, "%Y%m%d%H")
     out = pathlib.Path(outdir)
     t0 = time.monotonic()
@@ -177,12 +179,21 @@ def render_step(run_s: str, step: int, grib_path: str, tp_prev_path: str | None,
         save("wpsh500", fr)
     if "wpsh500_wide" in want:
         save("wpsh500_wide", plot.overlay_wpsh(cfg, F, run, step, "wide")[0])
+    snd = 0
+    if sounding.enabled(cfg) and not hourly_only:         # profiles of the Korea box for the app's click-a-point skew-T
+        try:
+            blob = sounding.build(cfg, F)
+            if blob:
+                (out / f"snd_{step:03d}.bin").write_bytes(blob)
+                snd = len(blob)
+        except Exception as e:  # noqa: BLE001           # the sounding never fails the step
+            log.warning("%s %s +%d: sounding skipped (%r)", cfg["model_id"], run_s, step, e)
     for p in (grib_path, tp_prev_path):
         if p:
             pathlib.Path(p).unlink(missing_ok=True)
     wpsh = [round(res["H"]), round(res["line_gpm"])] if res.get("drawn") else None
-    return {"step": step, "seconds": time.monotonic() - t0, "bytes": sum(sizes.values()),
-            "images": len(sizes), "wpsh": wpsh, "charts": sorted(sizes)}
+    return {"step": step, "seconds": time.monotonic() - t0, "bytes": sum(sizes.values()) + snd,
+            "images": len(sizes), "wpsh": wpsh, "charts": sorted(sizes), "snd": snd}
 
 
 def run_summary(cfg: dict, run: dt.datetime, results: list[dict]) -> dict:
@@ -199,6 +210,8 @@ def run_summary(cfg: dict, run: dt.datetime, results: list[dict]) -> dict:
         "bytes": sum(r["bytes"] for r in results),
         "ext": encode.EXT[cfg["output"]["format"]],
     }
+    if any(r.get("snd") for r in results):
+        out["snd"] = 1                      # the run has sounding files (snd_<step>.bin) for the app's click-a-point skew-T
     # 편차 maps: listed only when every main step has them (the app then never asks for a missing image)
     want_a = [c["id"] for c in cfg["site"]["charts"] if c["id"].startswith("a_")]
     if want_a and main:

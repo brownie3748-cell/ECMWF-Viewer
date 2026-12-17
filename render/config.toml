@@ -356,6 +356,14 @@ run_hours = [0, 12]             # draw the line only for these run hours (06/18Z
 jump_flag_deg = 10.0            # M4: centre moves larger than this are reported (informational only)
 jump_flag_gpm = 40.0            # M4: flag H changes larger than this between consecutive 00/12Z runs
 
+[sounding]
+# Click-a-point sounding (owner 2026-12-17): per rendered step a profile file of the box below (render/sounding.py); the
+# app draws the skew-T and the instability indices from it. Fields already downloaded; ~100 MB for IFS + AIFS (estimated).
+models = ["ifs", "aifs"]
+box = { lon_min = 123.0, lon_max = 132.0, lat_min = 32.0, lat_max = 40.0 }   # dotted frame on the maps
+levels = [925, 850, 700, 500, 300, 200]
+moist_levels = [925, 850, 700]  # dew point only where q / r is downloaded
+
 [site]
 retention_runs = 12             # newest complete runs kept on the published site (3 days)
 lookback_runs = 18              # how many past 6-hourly cycles to consider when polling
