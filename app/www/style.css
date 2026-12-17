@@ -322,7 +322,7 @@ dialog.snd { max-width: 1040px; }
 .snd-tog::before { content: "○"; font-weight: 400; }
 .snd-tog[aria-pressed="true"]::before { content: "✓"; }
 .snd-tog i { width: 14px; height: 6px; border-radius: 3px; display: inline-block; box-shadow: 0 0 0 1px rgba(128, 128, 128, .55); }
-.snd-ser select { border: 0; padding: 4px 2px; font-size: .78rem; max-width: 6.2em; min-width: 0; }
+.snd-ser select { border: 0; padding: 4px 2px; font-size: .78rem; width: 6.2em; min-width: 0; }
 .snd-ser { min-width: 0; flex: 1 1 auto; white-space: nowrap; }
 .snd-tog { white-space: nowrap; }
 .snd-bar { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
@@ -337,13 +337,10 @@ dialog.snd { max-width: 1040px; }
 .snd-empty { padding: 60px 16px; text-align: center; color: #555; line-height: 1.5; }
 .snd-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
 .snd-tools .btn { padding: 6px 10px; min-width: 38px; }
-.snd-chk { display: inline-flex; align-items: center; gap: 4px; font-size: .85rem; margin-left: auto; }
-.snd-tip { color: var(--muted); font-size: .8rem; margin-top: 4px; }
 .sk-bg { fill: #fff; stroke: #888; }
 .sk-iso { stroke: #d8d8d8; stroke-width: .7; }
 .sk-dry { fill: none; stroke: #c8864b; stroke-width: .8; opacity: .55; }
 .sk-moist { fill: none; stroke: #3f9b63; stroke-width: .9; stroke-dasharray: 5 3; opacity: .6; }
-.lg-dry { color: #b0702f; font-weight: 700; } .lg-moist { color: #2f8a55; font-weight: 700; }
 .sk-zero { stroke: #6aa7e6; stroke-width: 1.1; }
 .sk-isobar { stroke: #bbb; stroke-width: .8; }
 .sk-line { fill: none; stroke-width: 2.4; stroke-linejoin: round; }
@@ -352,7 +349,8 @@ dialog.snd { max-width: 1040px; }
 .sk-cape { fill: rgba(240, 150, 30, .28); stroke: none; }
 .sk-lcl { stroke: #555; stroke-width: 1.4; }
 .sk-lbl { font-size: 12px; fill: #444; }
-.snd-sum { padding: 8px 12px; border-radius: var(--radius); font-weight: 700; margin-bottom: 6px; background: var(--soft); }
+.snd-sum { padding: 8px 12px; border-radius: var(--radius); font-weight: 700; margin-bottom: 6px; background: var(--soft); min-height: 3.9em; }
+.snd-sum.cx { color: var(--muted); font-weight: 400; }
 .snd-sum.c1 { background: #fff3c4; color: #5a4600; } .snd-sum.c2 { background: #ffd9b0; color: #6b3200; } .snd-sum.c3 { background: #ffc2c2; color: #7a0000; }
 .snd-warn { padding: 6px 12px; margin-bottom: 6px; border-radius: var(--radius); background: var(--soft); color: var(--muted); font-size: .9rem; }
 .snd-row { display: grid; grid-template-columns: minmax(0, 1fr) repeat(var(--n, 1), minmax(5.4em, auto)); gap: 0 8px; padding: 7px 2px; border-bottom: 1px solid var(--line); align-items: center; }
@@ -365,7 +363,7 @@ dialog.snd { max-width: 1040px; }
 .snd-xhead { border-bottom: 0; padding-bottom: 0; margin-top: 6px; }
 .snd-ex { font-size: .9rem; padding: 3px 2px; border-bottom: 0; }
 .snd-ex > :first-child { color: var(--muted); }
-.snd-xv { text-align: center; font-weight: 700; font-size: .88rem; }
+.snd-xv { text-align: center; font-weight: 700; font-size: .8rem; white-space: nowrap; }
 .snd-foot { color: var(--muted); font-size: .82rem; line-height: 1.45; margin: 8px 0 0; }
 .snd-controls { margin: 10px 0 4px; }
 .snd-help { margin-top: 6px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 0 12px; }
@@ -384,13 +382,11 @@ dialog.snd { max-width: 1040px; }
   .snd-series { gap: 4px; margin-bottom: 6px; }
   .snd-tog { padding: 3px 6px; font-size: .78rem; gap: 3px; }
   .snd-tog i { width: 7px; height: 4px; }
-  .snd-ser select { font-size: .7rem; padding: 2px 0; max-width: 6.2em; }
+  .snd-ser select { font-size: .7rem; padding: 2px 0; width: 6.2em; }
   .snd-tog::before { display: none; }
   .snd-tools { gap: 4px; }
   .snd-tools .btn { padding: 4px 8px; min-width: 30px; font-size: .8rem; border-radius: 8px; }
   #snd-zin, #snd-zout { font-size: 1rem; }
-  .snd-chk { font-size: .75rem; }
-  .snd-tip { font-size: .72rem; }
   .snd-bar .btn { padding: 4px 10px; min-width: 34px; font-size: .85rem; border-radius: 10px; }
   .snd-sum { padding: 6px 10px; font-size: .85rem; }
   .snd-val { font-size: .8rem; }
