@@ -1395,13 +1395,28 @@ function enableZoom(viewer, layer) {
       s = ns; apply();
     }
   });
-  viewer.addEventListener("wheel", (e) => {          // desktop browsers
+  const zoomAt = (f, px, py) => {
+    const ns = Math.min(5, Math.max(1, s * f));
+    x = px - (px - x) * (ns / s); y = py - (py - y) * (ns / s); s = ns; apply();
+  };
+  viewer.addEventListener("wheel", (e) => {          // desktop: the wheel scrolls the page; Ctrl + wheel (or a trackpad pinch) zooms
+    if (!(e.ctrlKey || e.metaKey)) return;
     e.preventDefault();
     const r = viewer.getBoundingClientRect();
-    const px = e.clientX - r.left, py = e.clientY - r.top;
-    const ns = Math.min(5, Math.max(1, s * (e.deltaY < 0 ? 1.2 : 1 / 1.2)));
-    x = px - (px - x) * (ns / s); y = py - (py - y) * (ns / s); s = ns; apply();
+    zoomAt(e.deltaY < 0 ? 1.2 : 1 / 1.2, e.clientX - r.left, e.clientY - r.top);
   }, { passive: false });
+  const btns = document.createElement("div");        // PC: big zoom buttons (shown by CSS on wide screens only)
+  btns.className = "zoom-btns";
+  [["＋", "확대", () => zoomAt(1.5, viewer.clientWidth / 2, viewer.clientHeight / 2)],
+   ["－", "축소", () => zoomAt(1 / 1.5, viewer.clientWidth / 2, viewer.clientHeight / 2)],
+   ["↺", "원래 크기", reset]].forEach(([t, label, fn]) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = t; b.title = label; b.setAttribute("aria-label", label);
+    b.onclick = fn;
+    btns.append(b);
+  });
+  btns.addEventListener("pointerdown", (e) => e.stopPropagation());
+  viewer.append(btns);
   function snapshot() {
     const p = [...pts.values()];
     const cx = p.reduce((a, q) => a + q.x, 0) / (p.length || 1);
