@@ -88,6 +88,22 @@ def kst(t: dt.datetime, cfg) -> dt.datetime:
     return t + dt.timedelta(hours=cfg["style"]["kst_offset_h"])
 
 
+def map_layout(cfg: dict, domain: str) -> dict:
+    """Where the map sits in a chart image, for the app's click-to-lat/lon: image size, axes rectangle
+    [left, top, width, height] in pixels, projected extent and (Lambert) projection parameters."""
+    d = cfg["domains"][domain]
+    g = domain_geometry(d)
+    lay = cfg["layout"]
+    mw = d["map_width_px"]
+    mh = int(round(mw * g["aspect"]))
+    out = {"w": lay["margin_left_px"] + mw + lay["margin_right_px"], "h": lay["margin_bottom_px"] + mh + lay["margin_top_px"],
+           "ax": [lay["margin_left_px"], lay["margin_top_px"], mw, mh], "extent": [float(x) for x in g["extent"]]}
+    if g["lcc"]:
+        p = d["lcc"]
+        out["lcc"] = [p["lon_0"], p["lat_0"], p["lat_1"], p["lat_2"], p["radius"]]
+    return out
+
+
 class Frame:
     """One chart image of a given domain with the standard header/footer."""
 
@@ -135,6 +151,12 @@ class Frame:
         if st.get("admin1_countries"):
             self.ax.add_feature(_admin1(tuple(st["admin1_countries"])), edgecolor=st["admin1_color" + sfx],
                                 linewidth=st["admin1_width" + sfx], zorder=3)
+        if self.cfg.get("_sounding_box") and self.domain in ("default", "wide"):    # click-a-point sounding area (2026-12-17)
+            b = self.cfg["sounding"]["box"]
+            self.ax.add_patch(mpatches.Rectangle((b["lon_min"], b["lat_min"]), b["lon_max"] - b["lon_min"],
+                                                 b["lat_max"] - b["lat_min"], fill=False, edgecolor="#222222",
+                                                 linewidth=1.0, linestyle=(0, (1.5, 2.5)), alpha=0.95,
+                                                 transform=PC, zorder=3.6))
         g = d["grid_step_deg"]
         xt = np.arange(np.ceil(d["lon_min"] / g) * g, d["lon_max"] + 1e-6, g)
         yt = np.arange(np.ceil(d["lat_min"] / g) * g, d["lat_max"] + 1e-6, g)

@@ -606,4 +606,4 @@ class WebpAndLive(unittest.TestCase):
         self.assertEqual(s["wpsh"], {"0": [5900, 5850], "3": [5900, 5850]})
         self.assertIn("a_t2m", s["charts"])
         self.assertNotIn("a_t850", s["charts"])           # not in every step: not listed
-        self.assertIsNone(pipeline.run_summary(ifs, C("2026112706"), res)["wpsh"])
+        self.assertEqual(pipeline.run_summary(ifs, C("2026112706"), res)["wpsh"], s["wpsh"])    # 06/18Z too (2026-12-17)

@@ -153,7 +153,7 @@ class _Base:
 
         def up(p: pathlib.Path):
             key = prefix + p.relative_to(local).as_posix()
-            cc = self.scfg["image_cache_control"] if p.suffix in (".png", ".webp") else "no-cache, max-age=0"
+            cc = self.scfg["image_cache_control"] if p.suffix in (".png", ".webp", ".bin") else "no-cache, max-age=0"
             self._put(key, p.read_bytes(), cc)
             return key, p.stat().st_size
 

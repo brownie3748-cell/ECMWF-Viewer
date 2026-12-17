@@ -32,6 +32,8 @@ def run_entry(meta: dict) -> dict:
         e["charts"] = meta["charts"]                 # ENS: the graphs this run has (rain_* from 2026-11-27)
     if meta.get("geom"):
         e["geom"] = meta["geom"]                     # ENS: plot area per graph, for the app's time bands (app 0.18)
+    if meta.get("snd"):
+        e["snd"] = 1                                 # snd_<step>.bin sounding files (2026-12-17; app 0.27)
     if meta.get("cmp"):
         e["cmp"] = meta["cmp"]                       # 강수 비교 maps: {window h: [steps]} (2026-11-28; app 0.13)
     if meta.get("ext", "png") != "png":
@@ -83,6 +85,12 @@ def manifest(cfg: dict, runs: dict[str, dict[str, dict]]) -> dict:
             by_id = {c["id"]: c for c in mc["site"]["charts"]}
             models.append(dict(models[-1], id=z["model_id"], label=z["label"], data_model=mid,
                                chart_prefix=z["prefix"], charts=[dict(by_id[c]) for c in z["charts"]]))
+    snd = None
+    if cfg.get("sounding"):                                 # click-a-point sounding: box, variable order, map geometry
+        from . import plot, sounding
+        snd = sounding.meta(cfg)
+        snd["maps"] = {d: plot.map_layout(cfg, d) for d in ("default", "wide")}
+        snd["models"] = list(cfg["sounding"]["models"])
     return {
         "schema_version": cfg["site"]["schema_version"],
         "generated_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -91,6 +99,7 @@ def manifest(cfg: dict, runs: dict[str, dict[str, dict]]) -> dict:
         "path": cfg["site"]["path"],
         "default_model": config_mod.model_ids(cfg)[0],
         "models": models,
+        **({"sounding": snd} if snd else {}),
     }
 
 

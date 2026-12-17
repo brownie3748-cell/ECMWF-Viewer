@@ -19,7 +19,7 @@ accum_params = ["tp", "sf"]     # fetched for the start of an accumulation windo
 # Region read from the global grid (with margin around all domains), deg.
 read_region = { lat_min = 0.0, lat_max = 60.0, lon_min = 90.0, lon_max = 190.0 }
 
-# Fields fetched per published step (33 fields total).
+# Fields fetched per published step (39 fields total).
 [[data.groups]]
 levtype = "pl"
 levelist = [1000]
@@ -42,7 +42,7 @@ param = ["gh", "t", "u", "v", "r"]
 [[data.groups]]
 levtype = "pl"
 levelist = [500, 300, 200]
-param = ["gh", "t", "u", "v"]
+param = ["gh", "t", "u", "v", "q"]   # q: dew point of the sounding up to 200 hPa (owner 2026-12-17)
 
 [domains.default]
 # Lambert conformal map identical to the KIM regional grid (LoV 126E, standard parallels 30/60N, sphere
@@ -352,9 +352,36 @@ secondary_window_deg = 2.5      # no centre with the 5 deg window: look for a se
 edge_exclude_deg = 2.0          # drop candidates this close to the box edge
 line_color = "#e00000"
 line_width = 2.0
-run_hours = [0, 12]             # draw the line only for these run hours (06/18Z: no line, decided 2026-11-14)
+run_hours = [0, 6, 12, 18]         # draw the line for these run hours (owner 2026-12-17: all four; was 00/12Z only since 2026-11-14)
 jump_flag_deg = 10.0            # M4: centre moves larger than this are reported (informational only)
 jump_flag_gpm = 40.0            # M4: flag H changes larger than this between consecutive 00/12Z runs
+
+[sonde]
+# Radiosonde observations for the skew-T window's 고층 지점 tab (owner 2026-12-17; render/sonde.py, sonde.yml).
+# API Hub calls are kept few: stn=0 returns every station in one call (measured 2026-12-17: 61 KB at 00Z), so one call per
+# synoptic time; about 10-15 calls a day in all (estimated, simulated), 4 days of sondes kept in the bucket.
+prefix = "sonde/"
+data_url = "https://apihub.kma.go.kr/api/typ01/url/upp_temp.php"
+list_url = "https://apihub.kma.go.kr/api/typ01/url/stn_inf.php"
+cycles = [0, 6, 12, 18]          # synoptic hours (UTC) looked at; times nobody launches at answer with a header only
+lookback_h = 72                  # a first run (or one after an outage) looks back this far, one call per time
+min_age_min = 60                 # a sonde is looked for from one hour after its time
+settle_h = 2.5                   # a time with data is asked every run until an answer this old brought nothing new
+poll_h = 4                       # an incomplete time (fewer stations than on earlier days) is asked again for this long
+empty_tries = 2                  # a time with no sonde at all (06 / 18Z) is asked this many times
+rediscover_h = 168               # the station list is fetched again this often (or when an unknown station shows up)
+keep_days = 4
+timeout_s = 30
+retries = 3
+max_calls = 20                   # per run, a safety cap
+
+[sounding]
+# Click-a-point sounding (owner 2026-12-17): per rendered step a profile file of the box below (render/sounding.py); the
+# app draws the skew-T and the instability indices from it. Fields already downloaded; ~100 MB for IFS + AIFS (estimated).
+models = ["ifs", "aifs"]
+box = { lon_min = 123.0, lon_max = 132.0, lat_min = 32.0, lat_max = 40.0 }   # dotted frame on the maps
+levels = [925, 850, 700, 500, 300, 200]
+moist_levels = [925, 850, 700, 500, 300, 200]  # dew point where q (or r at 700) is downloaded
 
 [site]
 retention_runs = 12             # newest complete runs kept on the published site (3 days)
@@ -501,7 +528,7 @@ param = ["gh", "t", "u", "v", "q"]   # AIFS has no r: 700 hPa RH is derived from
 [[models.override.data.groups]]
 levtype = "pl"
 levelist = [500, 300, 200]
-param = ["gh", "t", "u", "v"]
+param = ["gh", "t", "u", "v", "q"]   # q: dew point of the sounding up to 200 hPa (owner 2026-12-17)
 [models.override.style]
 model_label = "ECMWF AIFS Single 0.25deg"
 credit = "Adapted from 'ECMWF AIFS Single Forecast Data' by ECMWF, CC BY 4.0 (https://data.ecmwf.int/forecasts/). Modified: cropped, derived and rendered."
