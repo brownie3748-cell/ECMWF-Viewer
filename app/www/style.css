@@ -246,10 +246,21 @@ dialog.sheet::backdrop { background: rgba(10, 20, 20, .6); }
   nav + .run-select, .chips + .run-select { display: block; margin: 4px 12px 0; }
   .chips + .run-select select { width: auto; max-width: 100%; min-width: 150px; padding: 4px 8px; font-size: .82rem;
     border-radius: 8px; background: var(--card); }
-  .chips + .run-select::before { content: "발표 런"; font-size: .8rem; color: var(--muted); margin-right: 6px; }
-  main > .viewer { position: fixed; left: 16px; top: 72px; width: calc(100vw - var(--rw) - 40px);
-    height: calc(100vh - 88px); aspect-ratio: auto; border: 1px solid var(--line); }
-  .zoom-btns { display: flex; flex-direction: column; gap: 6px; position: absolute; right: 12px; bottom: 12px; z-index: 3; }
+  :root { --tbh: 112px; --pw: calc(100vw - var(--rw) - 96px); }          /* --pw: width of the picture and the play bar */
+  main > .viewer { position: fixed; left: 16px; top: 72px; width: var(--pw);
+    height: calc(100vh - 72px - var(--tbh) - 24px); aspect-ratio: auto; border: 1px solid var(--line); }
+  /* play bar fixed right under the picture, same width */
+  main > .timebar { position: fixed; left: 16px; bottom: 12px; width: var(--pw); height: var(--tbh); margin: 0;
+    padding: 8px 14px; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "valid ctrl" "slider cmp";
+    gap: 4px 14px; align-items: center; align-content: center; }
+  .timebar .valid { grid-area: valid; text-align: left; min-width: 0; }
+  .timebar .valid-kst { font-size: 1.3rem; }
+  .timebar .valid-kst, .timebar .valid-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .timebar .controls { grid-area: ctrl; margin: 0; }
+  .timebar #slider { grid-area: slider; margin: 0; }
+  .timebar .btn.wide { grid-area: cmp; width: auto; margin: 0; padding: 7px 12px; font-size: .9rem; }
+  /* zoom buttons: in the gap right of the picture, never over it */
+  main > .zoom-btns { display: flex; flex-direction: column; gap: 6px; position: fixed; top: 72px; left: calc(var(--pw) + 24px); z-index: 3; }
   .zoom-btns button { width: 44px; height: 44px; border-radius: 12px; border: 1.5px solid var(--accent);
     background: rgba(255, 255, 255, .92); color: var(--accent-strong); font-size: 1.4rem; font-weight: 700; cursor: pointer; }
   .zoom-btns button:hover { background: var(--accent); color: var(--accent-ink); }
@@ -269,8 +280,7 @@ dialog.sheet::backdrop { background: rgba(10, 20, 20, .6); }
   .step { padding: 8px 0; font-size: .88rem; }
   .steps { grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); }
   .steps.runs { grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); }
-  .valid-kst { font-size: 1.5rem; }
-  .valid-sub { font-size: .95rem; }
+    .valid-sub { font-size: .95rem; }
   .btn { padding: 12px 18px; font-size: 1.05rem; }
   .pubtimes { font-size: .9rem; }
 }

@@ -1416,7 +1416,7 @@ function enableZoom(viewer, layer) {
     btns.append(b);
   });
   btns.addEventListener("pointerdown", (e) => e.stopPropagation());
-  viewer.append(btns);
+  (viewer.id === "viewer" ? viewer.parentElement : viewer).append(btns);   // main picture: buttons beside it, not over it
   function snapshot() {
     const p = [...pts.values()];
     const cx = p.reduce((a, q) => a + q.x, 0) / (p.length || 1);
