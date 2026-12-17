@@ -365,7 +365,7 @@ def cmd_poll(args, cfg):
     complete, sources = {}, {}
     kma_usage = kim.load_usage(st)             # shared by the KIM models: one daily API Hub budget
     kma_usage["other_calls"] = kma_usage["other_bytes"] = 0
-    for k in ("kmadfs", "kmagraph"):            # the 예보 job (forecast.yml) and the KIM graphs (tcomp.yml)
+    for k in ("kmadfs", "kmagraph"):            # the 강수 비교 forecast grids (forecast.yml) and the KIM graphs (tcomp.yml)
         other = st.get_json(f"_ops/{k}-{kma_usage['day']}.json") or {}
         if other.get("day") == kma_usage["day"]:
             kma_usage["other_calls"] += other.get("calls", 0)
@@ -567,26 +567,16 @@ def cmd_latest(args, cfg):
     sys.exit("no complete run found")
 
 
-def cmd_dfs(args, cfg):
-    """KMA forecast images (예보 tab): fetch new 초단기 / 단기 issuances, upload, prune, write dfs/index.json."""
-    from . import dfs
-    st = store_mod.open_store(cfg, args.store)
-    use_own_counter(st, "dfs")                       # own counter file; the limit counts the other jobs too
-    lines = ["## KMA forecast images (예보)", ""]
-    try:
-        lines += dfs.run(cfg, st, force=args.force)
-    finally:
-        st.save_ops()
-        _summary("\n".join(lines))
-
-
 def cmd_compare(args, cfg):
     """강수 비교: radar accumulation frames and KMA forecast-grid frames for the last hours (compare/index.json)."""
     from . import compare
     st = store_mod.open_store(cfg, args.store)
-    use_own_counter(st, "dfs")                       # runs in forecast.yml: the 예보 job's counter
+    use_own_counter(st, "dfs")                       # runs in forecast.yml: keeps the counter file name of the former 예보 job
     lines = ["## 강수 비교 (radar / forecast frames)", ""]
     try:
+        gone = st.list_sizes("dfs/")                 # the 예보 tab was removed (owner 2026-12-17): drop its images once
+        if gone:
+            lines.append(f"- removed {st.delete_prefix('dfs/', gone)} objects of the former 예보 tab (dfs/)")
         lines += compare.run(cfg, st)
     finally:
         st.save_ops()
@@ -695,9 +685,6 @@ def main(argv=None):
     p = sub.add_parser("latest", help="print the newest complete run")
     p.add_argument("--model", default="ifs")
     p.add_argument("--main-only", action="store_true", help="00/12Z runs only")
-    p = sub.add_parser("dfs", help="KMA forecast images (초단기 / 단기) for the 예보 tab")
-    p.add_argument("--store", default="r2", help="r2 (credentials from env) or local:<dir>")
-    p.add_argument("--force", action="store_true", help="fetch the newest issuances even if published")
     p = sub.add_parser("compare", help="강수 비교: radar accumulation + KMA forecast-grid frames (compare/)")
     p.add_argument("--store", default="r2", help="r2 (credentials from env) or local:<dir>")
     p = sub.add_parser("radar-now", help="강수 비교: the newest 1 h / 3 h radar accumulation (compare/now.json)")
@@ -713,7 +700,7 @@ def main(argv=None):
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     cfg = config.load(args.config)
-    {"poll": cmd_poll, "render-run": cmd_render_run, "latest": cmd_latest, "dfs": cmd_dfs, "compare": cmd_compare,
+    {"poll": cmd_poll, "render-run": cmd_render_run, "latest": cmd_latest, "compare": cmd_compare,
      "radar-now": cmd_radar_now, "tcomp": cmd_tcomp, "kimgraph": cmd_kimgraph, "sonde": cmd_sonde, "clim": cmd_clim}[args.cmd](args, cfg)
 
 

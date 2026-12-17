@@ -133,14 +133,17 @@ def _save_grid(st, cfg, product, fc, ef, g, sizes):
     sizes[k] = len(buf.getvalue())
 
 
+def usage_key(day: str) -> str:
+    return f"_ops/kmadfs-{day}.json"      # file name kept from the former 예보 job (kim.py and kimgraph.py read it)
+
+
 def run(cfg: dict, st, prev: dict, hours: list[dt.datetime], sizes: dict) -> tuple[list[str], dict]:
     """Forecast frames for the radar hours: returns (summary lines, {product: {fc: {window: [ef, ...]}}}).
     prev is the index's forecast part; issuances that no longer reach the radar hours are dropped (and deleted)."""
-    from . import dfs
     c = cfg["compare"]
     fcfg = c["forecast"]
     day = f"{hours[-1]:%Y-%m-%d}"
-    usage = st.get_json(dfs.usage_key(day)) or {}
+    usage = st.get_json(usage_key(day)) or {}
     if usage.get("day") != day:
         usage = {"day": day, "calls": 0, "bytes": 0}
     calls0 = usage["calls"]
@@ -211,7 +214,7 @@ def run(cfg: dict, st, prev: dict, hours: list[dt.datetime], sizes: dict) -> tup
                 if fcs not in out[product]:
                     for pre in (f"{c['prefix']}fcst/{product}/{fcs}/", f"{c['prefix']}grid/{product}/{fcs}/"):
                         st.delete_prefix(pre, sizes)
-    st.put_bytes(dfs.usage_key(day), __import__("json").dumps(usage).encode(), "no-cache")
+    st.put_bytes(usage_key(day), __import__("json").dumps(usage).encode(), "no-cache")
     lines.append(f"- forecast: {new} new frames, {usage['calls'] - calls0} hub calls, {time.monotonic() - t0:.0f} s "
                  f"(measured)" + ("; stopped at the time / call budget (resumes next run)" if stopped else ""))
     return lines, out
