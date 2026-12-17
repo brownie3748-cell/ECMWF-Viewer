@@ -6,7 +6,8 @@ after the cycle (f000..f384 of the 06Z run were still 404 at 3 h).
 
 Same interface as sources.Sources / kim.KimSource (run_complete, fetch_step). Each step is written as an .npz of
 (name, level) -> field on the regular lat/lon grid of the read region, which render.grib.read already accepts;
-names are the app's (IFS) ones: msl, sp, 2t, 2d, 10u, 10v, tp (m, accumulated from the run start), and
+names are the app's (IFS) ones: msl, sp, 2t, 2d, 10u, 10v, tp (m, accumulated from the run start), csnow (share of the
+6 h window with snow, 0..1; the msl chart's snow area), and
 gh/t/u/v/q/r on pressure levels.
 """
 
@@ -64,6 +65,8 @@ def read_fields(path, cfg: dict) -> dict:
                     key = (short, lev) if short in PL_NAMES and lev in levels else None
                 elif short == "tp":
                     key = ("tp", 0) if str(eccodes.codes_get(h, "stepRange")).startswith("0-") else None
+                elif short == "csnow":              # 6 h average of the categorical snow flag = share of the window with snow
+                    key = ("csnow", 0) if eccodes.codes_get(h, "stepType") == "avg" else None
                 else:
                     key = (SINGLE[short], 0) if short in SINGLE and tol in ("meanSea", "surface", "heightAboveGround") else None
                 if key is None:

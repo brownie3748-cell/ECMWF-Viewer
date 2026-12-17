@@ -324,6 +324,8 @@ def chart_msl(cfg, F, run, step, F_prev=None, window_h=None):
         acc = _tp_fill(cfg, fr, S, P)
         if ("sf", 0) in S.data and ("sf", 0) in P.data:      # ECMWF: expected snowfall area from model snowfall
             snow = _snow_hatch(cfg, fr, S, acc, derive.tp_accum_mm(S[("sf", 0)], P[("sf", 0)]))
+        elif ("csnow", 0) in S.data:           # GFS: no snowfall field; precipitation x share of the window with snow
+            snow = _snow_hatch(cfg, fr, S, acc, acc * np.clip(S[("csnow", 0)], 0.0, 1.0))
     p = S[("msl", 0)] / 100.0
     if c.get("smooth_sigma", 0) > 0:           # smooth the terrain noise of the isobars over mountains only
         p = derive.terrain_smooth(p, S[("msl", 0)], S[("sp", 0)], c["smooth_sigma"])

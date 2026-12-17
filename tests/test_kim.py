@@ -109,7 +109,7 @@ class HubLimit(unittest.TestCase):
 
 class Config(unittest.TestCase):
     def test_kim_models(self):
-        self.assertEqual(config.model_ids(CFG), ["ifs", "aifs", "aifsens", "ifsens", "gfs", "kimr"])   # ifs01 off 2026-12-07
+        self.assertEqual(config.model_ids(CFG), ["ifs", "aifs", "aifsens", "ifsens", "gfs", "gefs", "kimr"])   # ifs01 off 2026-12-07
         r = config.for_model(CFG, "kimr")
         ids = [c["id"] for c in r["site"]["charts"]]
         self.assertNotIn("wpsh500", ids)                         # regional domain does not reach 180E

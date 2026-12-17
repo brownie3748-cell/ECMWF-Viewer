@@ -315,7 +315,7 @@ dialog.snd { max-width: 1040px; }
 .snd-stn select, .snd-ser select { padding: 6px 8px; border-radius: 8px; background: var(--card); color: var(--ink); border: 1px solid var(--line); max-width: 100%; }
 .snd-stn[hidden] { display: none; }
 .snd-msg { flex-basis: 100%; color: var(--muted); font-size: .9rem; }
-.snd-series { display: flex; flex-wrap: nowrap; gap: 4px; margin-bottom: 8px; }
+.snd-series { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }   /* IFS · AIFS · GFS (· 관측): a second row on narrow phones */
 .snd-ser { display: flex; align-items: center; gap: 4px; padding: 3px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); opacity: .6; }
 .snd-ser.on { opacity: 1; border-color: var(--ink); }
 .snd-tog { display: inline-flex; align-items: center; gap: 4px; padding: 5px 8px; border: 0; border-radius: 999px; background: var(--soft); color: var(--ink); font-weight: 700; cursor: pointer; }

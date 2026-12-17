@@ -775,7 +775,7 @@ function buildModels() {
 
 // ENS model: one pill split in two halves, 기온 (plume_<city>) | 강수 (rain_<city>); the city is kept.
 // 그래프 tab (owner 2026-12-07): one row per element, 기온 / 강수, then a button per model (short names)
-const GRAPH_SHORT = { aifsens: "AIFS", ifsens: "ECMWF" };
+const GRAPH_SHORT = { aifsens: "AIFS", ifsens: "ECMWF", gefs: "GFS" };
 const graphShort = (mod) => GRAPH_SHORT[mod.id] || mod.label;
 function ensRow(g, label) {
   const box = document.createElement("div");
@@ -1450,6 +1450,7 @@ function sndProfile(sc, g, i, j) {
 const SND_MODELS = [
   { id: "ifs", name: "IFS", t: "#d32f2f", td: "#2e7d32", dash: "" },
   { id: "aifs", name: "AIFS", t: "#7b1fa2", td: "#1565c0", dash: "7 4" },
+  { id: "gfs", name: "GFS", t: "#e65100", td: "#00838f", dash: "2 3" },
 ];
 const SND_OBS = { id: "obs", name: "관측", t: "#111111", td: "#6b7280", dash: "" };
 const KT0 = 273.15;
@@ -1802,7 +1803,7 @@ function sndOpen(mode, pt) {                  // from a click on the picture (mo
   stop();
   const S = {
     sc: av.sc, mode, pt: pt || null, prim: { id: av.mod.id, run: av.r.run }, valid: tmMs(av.r.run) + state.step * 3600e3, ptValid: null,
-    on: { ifs: av.mod.id === "ifs", aifs: av.mod.id === "aifs" }, run: {}, res: {}, stn: null, stnList: [], obsList: null, obsTm: null, obsOn: true,
+    on: { ifs: av.mod.id === "ifs", aifs: av.mod.id === "aifs", gfs: av.mod.id === "gfs" }, run: {}, res: {}, stn: null, stnList: [], obsList: null, obsTm: null, obsOn: true,
     view: { ...SK_DEF }, parcel: true, seq: 0, raf: 0, list: [], all: [], empty: "",
   };
   state.snd = S;
@@ -1893,7 +1894,7 @@ async function sndUpdate() {                  // (re)load what the window shows
     const pick = S.res[sm.id].pick;
     jobs.push((async () => {
       const gone = { key: sm.id, name: sm.name, tcol: sm.t, dcol: sm.td, err: "" };
-      if (!pick) return { ...gone, err: `이 시각 자료가 없어요${sm.id === "aifs" ? " (AIFS는 6시간 간격)" : ""}` };
+      if (!pick) return { ...gone, err: `이 시각 자료가 없어요${sm.id !== "ifs" ? ` (${sm.name}는 6시간 간격)` : ""}` };
       try {
         const pr = sndProfile(S.sc, await sndLoad(sm.id, pick.r.run, pick.step), cell.i, cell.j);
         if (!pr) throw new Error("no data");
