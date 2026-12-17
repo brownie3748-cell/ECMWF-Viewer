@@ -47,7 +47,7 @@ class Steps(unittest.TestCase):
 
 class Models(unittest.TestCase):
     def test_model_ids(self):
-        self.assertEqual(config.model_ids(CFG), ["ifs", "aifs", "aifsens", "ifsens", "kimr"])   # ifs01 off 2026-12-07
+        self.assertEqual(config.model_ids(CFG), ["ifs", "aifs", "aifsens", "ifsens", "gfs", "kimr"])   # ifs01 off 2026-12-07
 
     def test_chart_lists(self):
         ifs = config.for_model(CFG, "ifs")
@@ -193,7 +193,7 @@ class Manifest(unittest.TestCase):
                             for r in ("2026111506", "2026111500")}}
             m = site.write_manifest(CFG, st, runs)
             self.assertEqual(m["schema_version"], 2)
-            self.assertEqual([x["id"] for x in m["models"]], ["ifs", "aifs", "aifsens", "ifsens", "kimr"])   # ifs01 off 2026-12-07   # kimz gone 2026-11-24
+            self.assertEqual([x["id"] for x in m["models"]], ["ifs", "aifs", "aifsens", "ifsens", "gfs", "kimr"])   # ifs01 off 2026-12-07   # kimz gone 2026-11-24
             ifs = m["models"][0]
             self.assertEqual([r["run"] for r in ifs["runs"]], ["2026111500", "2026111506"])   # oldest first
             self.assertEqual(ifs["latest"], "2026111506")
