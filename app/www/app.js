@@ -111,7 +111,7 @@ function kstParts(d) {
   const k = addH(d, state.m ? state.m.kst_offset_h : 9);
   return { mo: k.getUTCMonth() + 1, d: k.getUTCDate(), h: k.getUTCHours(), wd: WEEKDAY[k.getUTCDay()] };
 }
-function fmtKst(d) { const p = kstParts(d); return `${p.mo}/${p.d}(${p.wd}) ${p.h}시`; }
+function fmtKst(d) { const p = kstParts(d), m = d.getUTCMinutes(); return `${p.mo}/${p.d}(${p.wd}) ${p.h}시${m ? ` ${m}분` : ""}`; }   // radar frames end on 10-minute marks
 function fmtUtc(d) {
   return `${d.getUTCMonth() + 1}/${d.getUTCDate()} ${String(d.getUTCHours()).padStart(2, "0")}UTC`;
 }
@@ -575,7 +575,7 @@ async function refreshObs() {              // every 10 min while 그래프 is op
 async function init(keepView, toLatest) {
   try {
     const prev = state.m && run() ? run().run : null;
-    const prevValid = state.m && prev ? addH(parseRun(prev), state.step) : null;
+    const prevValid = state.m && prev ? currentValid() : null;
     state.m = await loadManifest();
     await addForecastModel(state.m);
     await addCompareModels(state.m);
@@ -605,7 +605,7 @@ async function refreshLive() {
     m.models.push(...buildCompareModels(m, state.cmpIndex, state.cmpNow));   // model maps of the new runs, same radar hours
     m.models.push(...(state.graphModels || []));               // KIMG / KIML graphs: their own index (tcomp.yml)
     const prev = run() ? run().run : null;
-    const prevValid = prev ? addH(parseRun(prev), state.step) : null;
+    const prevValid = prev ? currentValid() : null;
     if (state.timer || $("compare-dlg").open) return;      // started while the manifest loaded
     state.m = m;
     buildModels();
@@ -663,6 +663,7 @@ function hasValid(r, valid) {
 // AIFS 00Z +168h -> IFS 12Z +180h (IFS 18Z stops at +144h), IFS 12Z +180h -> AIFS 00Z +168h.
 // Falls back to the kept run / nearest step when no run has that exact time.
 function selectModel(id, keepRun, keepValid, findValid) {
+  if (state.resetZoom) state.resetZoom();                 // a new picture starts unzoomed
   const has = (x) => x && x.runs.length;
   let mod = state.m.models.find((x) => x.id === id);
   if (!has(mod)) mod = state.m.models.find((x) => x.id === state.m.default_model && has(x)) || state.m.models.find(has);
@@ -713,6 +714,7 @@ function selectModel(id, keepRun, keepValid, findValid) {
 
 function selectChart(id) {
   stop();
+  if (state.resetZoom) state.resetZoom();
   const v = currentValid();
   state.chart = id;
   localStorage.setItem("chart", id);
@@ -792,7 +794,9 @@ function selectMain(tab) {
   if (v) { state.chart = v.chart; selectModel(id, v.run, v.valid); return; }
   if (tab === "cmp") {
     const hours = (state.cmpIndex || {}).hours || [];
-    selectModel(id, null, hours.length ? kstKeyDate(hours[hours.length - 1]) : null, true);
+    const n = state.cmpNow;                               // 레이더 opens on its newest 10-minute frame
+    const last = n && n.tm && cmpNowOk(state.cmpIndex, n) ? kstTmDate(n.tm) : hours.length ? kstKeyDate(hours[hours.length - 1]) : null;
+    selectModel(id, null, last, true);
   } else selectModel(id, null, null, false);
 }
 
@@ -1153,7 +1157,7 @@ function render() {
   updateModels();
   updateChartPicker();
 
-  const valid = addH(parseRun(r.run), state.step);
+  const valid = currentValid();
   const runMode = cmpRunMode();               // 강수 비교 models: the play bar moves through the runs
   if (runMode) state.cmpRun[M().id] = r.run;  // remembered per source while 레이더 / others are open
   if (M().kind === "cmp") state.cmpChart[M().id] = state.chart;   // and its 누적 window (owner 2026-11-30)
@@ -1428,11 +1432,11 @@ function enableZoom(viewer, layer) {
 }
 
 // ------------------------------------------------------------------ wiring
-// PC: the run selector sits under the chart chips (small); elsewhere it stays in the top bar
+// PC: the run selector sits in the play bar card (small); elsewhere it stays in the top bar
 function placeRunSelect() {
   const mq = window.matchMedia("(min-width: 1000px) and (hover: hover)");
   const lab = document.querySelector(".run-select");
-  const move = () => { if (mq.matches) $("charts").after(lab); else document.querySelector(".topbar").insertBefore(lab, $("reload")); };
+  const move = () => { if (mq.matches) document.querySelector("main > .timebar").append(lab); else document.querySelector(".topbar").insertBefore(lab, $("reload")); };
   move();
   mq.addEventListener("change", move);
 }
@@ -1473,7 +1477,7 @@ function wire() {
   $("cmp-slider").oninput = (e) => { cmpStop(); state.cmp.idx = +e.target.value; cmpRender(); };
   $("cmp-play").onclick = () => { if (!state.cmp.timer && state.cmp.idx >= state.cmp.frames.length - 1) state.cmp.idx = 0; cmpPlay(); };
   $("compare-dlg").addEventListener("close", cmpStop);
-  enableZoom($("viewer"), $("zoom"));
+  state.resetZoom = enableZoom($("viewer"), $("zoom"));
   enableZoom(document.querySelector("#compare-dlg .viewer"), $("cmp-zoom"));
   document.addEventListener("visibilitychange", () => { if (document.hidden) { stop(); cmpStop(); } });
 

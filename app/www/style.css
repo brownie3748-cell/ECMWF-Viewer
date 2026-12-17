@@ -243,19 +243,19 @@ dialog.sheet::backdrop { background: rgba(10, 20, 20, .6); }
   .topbar { margin-left: calc(-1 * (100vw - var(--rw))); padding: 10px 16px; }
   .topbar h1 { font-size: 1.25rem; margin-right: 12px; }
   .topbar h1 { margin-right: auto; }
-  nav + .run-select, .chips + .run-select { display: block; margin: 4px 12px 0; }
-  .chips + .run-select select { width: auto; max-width: 100%; min-width: 150px; padding: 4px 8px; font-size: .82rem;
-    border-radius: 8px; background: var(--card); }
-  :root { --tbh: 112px; --pw: calc(100vw - var(--rw) - 96px); }          /* --pw: width of the picture and the play bar */
+  .timebar .run-select { grid-area: run; }
+  .timebar .run-select select { width: auto; min-width: 140px; padding: 6px 8px; font-size: .85rem; border-radius: 8px; background: var(--card); }
+  :root { --tbh: 124px; --pw: calc(100vw - var(--rw) - 96px); }          /* --pw: width of the picture and the play bar */
   main > .viewer { position: fixed; left: 16px; top: 72px; width: var(--pw);
     height: calc(100vh - 72px - var(--tbh) - 24px); aspect-ratio: auto; border: 1px solid var(--line); }
   /* play bar fixed right under the picture, same width */
   main > .timebar { position: fixed; left: 16px; bottom: 12px; width: var(--pw); height: var(--tbh); margin: 0;
-    padding: 8px 14px; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "valid ctrl" "slider cmp";
+    padding: 8px 14px; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "valid run ctrl" "slider slider cmp";
     gap: 4px 14px; align-items: center; align-content: center; }
   .timebar .valid { grid-area: valid; text-align: left; min-width: 0; }
   .timebar .valid-kst { font-size: 1.3rem; }
-  .timebar .valid-kst, .timebar .valid-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .timebar .valid-kst { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .timebar .valid-sub { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.25; }
   .timebar .controls { grid-area: ctrl; margin: 0; }
   .timebar #slider { grid-area: slider; margin: 0; }
   .timebar .btn.wide { grid-area: cmp; width: auto; margin: 0; padding: 7px 12px; font-size: .9rem; }
