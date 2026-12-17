@@ -287,8 +287,7 @@ dialog.sheet::backdrop { background: rgba(10, 20, 20, .6); }
 
 /* click-a-point sounding (2026-12-17) */
 .viewer.snd { cursor: crosshair; }
-.snd-hint { position: absolute; left: 10px; bottom: 10px; z-index: 2; pointer-events: none; padding: 4px 10px; border-radius: 999px;
-  background: rgba(255, 255, 255, .92); color: #3c5a55; border: 1px solid var(--line); font-size: .8rem; }
+.snd-hint { margin-top: 6px; color: var(--muted); font-size: .85rem; }
 .snd-hint[hidden], .snd-marker[hidden] { display: none; }
 .snd-marker { position: absolute; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; pointer-events: none;
   border: 2.5px solid #e00000; background: rgba(255, 255, 255, .55); box-shadow: 0 0 0 2px #fff; }
@@ -310,11 +309,13 @@ dialog.snd { max-width: 1040px; }
 .snd-tog { display: inline-flex; align-items: center; gap: 4px; padding: 5px 8px; border: 0; border-radius: 999px; background: var(--soft); color: var(--ink); font-weight: 700; cursor: pointer; }
 .snd-tog::before { content: "○"; font-weight: 400; }
 .snd-tog[aria-pressed="true"]::before { content: "✓"; }
-.snd-tog i { width: 14px; height: 6px; border-radius: 3px; display: inline-block; }
+.snd-tog i { width: 14px; height: 6px; border-radius: 3px; display: inline-block; box-shadow: 0 0 0 1px rgba(128, 128, 128, .55); }
 .snd-ser select { border: 0; padding: 4px 2px; font-size: .78rem; max-width: 6.2em; min-width: 0; }
 .snd-ser { min-width: 0; flex: 1 1 auto; white-space: nowrap; }
 .snd-tog { white-space: nowrap; }
-#snd-slider { margin: 4px 0; }
+.snd-bar { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.snd-bar .btn { padding: 6px 12px; min-width: 40px; }
+#snd-slider { flex: 1; min-width: 0; margin: 0; }
 #snd-zin, #snd-zout { font-size: 1.25rem; line-height: 1; }
 .snd-body { display: grid; grid-template-columns: minmax(0, 500px) minmax(0, 1fr); gap: 12px; align-items: start; }
 .snd-body.busy { opacity: .45; }
@@ -368,14 +369,14 @@ dialog.snd { max-width: 1040px; }
   .snd-series { gap: 4px; margin-bottom: 6px; }
   .snd-tog { padding: 3px 6px; font-size: .78rem; gap: 3px; }
   .snd-tog i { width: 7px; height: 4px; }
-  .snd-ser select { font-size: .7rem; padding: 2px 0; max-width: 5.6em; }
+  .snd-ser select { font-size: .7rem; padding: 2px 0; max-width: 6.2em; }
   .snd-tog::before { display: none; }
   .snd-tools { gap: 4px; }
   .snd-tools .btn { padding: 4px 8px; min-width: 30px; font-size: .8rem; border-radius: 8px; }
   #snd-zin, #snd-zout { font-size: 1rem; }
   .snd-chk { font-size: .75rem; }
   .snd-tip { font-size: .72rem; }
-  .snd-controls .btn { padding: 6px 12px; font-size: .85rem; border-radius: 10px; }
+  .snd-bar .btn { padding: 4px 10px; min-width: 34px; font-size: .85rem; border-radius: 10px; }
   .snd-sum { padding: 6px 10px; font-size: .85rem; }
   .snd-val { font-size: .8rem; }
   .snd-name { font-size: .88rem; }
