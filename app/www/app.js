@@ -1556,6 +1556,7 @@ const SND_MODELS = [
 ];
 const SND_OBS = { id: "obs", name: "관측", t: "#111111", td: "#6b7280", dash: "" };
 const KT0 = 273.15;
+const tmDay = (tm) => `${+tm.slice(6, 8)}일 ${tm.slice(8, 10)}Z`;          // run in the select: "16일 18Z"
 const tmMs = (tm) => parseRun(tm).getTime();                          // "YYYYMMDDHH" (UTC)
 const sonde = { idx: null, at: 0, files: new Map() };
 async function sondeIndex() {
@@ -1799,7 +1800,15 @@ function sndGestures(box) {                   // wheel, drag and pinch on the ch
       if (d0 > 4) sndZoom(d1 / d0, fx, fy);
     }
   });
-  const up = (e) => pts.delete(e.pointerId);
+  let lastTap = 0;
+  const up = (e) => {
+    const was = pts.size;
+    pts.delete(e.pointerId);
+    if (e.pointerType === "touch" && was === 1 && e.type === "pointerup") {       // double tap: back to the first view
+      const now = Date.now();
+      if (now - lastTap < 350 && state.snd) { Object.assign(state.snd.view, SK_DEF); sndDraw(); lastTap = 0; } else lastTap = now;
+    }
+  };
   box.addEventListener("pointerup", up);
   box.addEventListener("pointercancel", up);
   box.addEventListener("dblclick", () => { if (state.snd) { Object.assign(state.snd.view, SK_DEF); sndDraw(); } });
@@ -1920,6 +1929,9 @@ function sndRenderHead(S) {                   // title, tabs, station pickers an
   const v = sndValids(S);
   $("snd-prev").disabled = !v.some((x) => x < S.valid);
   $("snd-next").disabled = !v.some((x) => x > S.valid);
+  const sl = $("snd-slider"), at = v.findIndex((x) => x >= S.valid);
+  sl.max = String(Math.max(0, v.length - 1)); sl.value = String(at < 0 ? v.length - 1 : at); sl.disabled = v.length < 2;
+  $("snd-play").textContent = S.playing ? "❚❚ 멈춤" : "▶ 재생";
   if (S.mode === "stn") {
     const idx = S.idx || { stations: {}, obs: {} };
     $("snd-stn-sel").innerHTML = S.stnList.map((id) => `<option value="${id}"${id === S.stn ? " selected" : ""}>${idx.stations[id].ko} (${id})</option>`).join("");
@@ -1930,7 +1942,7 @@ function sndRenderHead(S) {                   // title, tabs, station pickers an
   let h = SND_MODELS.map((sm) => {
     const res = S.res[sm.id], on = S.on[sm.id];
     const opts = res.runs.length
-      ? res.runs.map((x) => `<option value="${x.r.run}"${res.pick && x.r.run === res.pick.r.run ? " selected" : ""}>${runShort(x.r.run)} · +${x.step}h</option>`).join("")
+      ? res.runs.map((x) => `<option value="${x.r.run}"${res.pick && x.r.run === res.pick.r.run ? " selected" : ""}>${tmDay(x.r.run)}</option>`).join("")
       : `<option>이 시각 자료 없음</option>`;
     return `<div class="snd-ser${on ? " on" : ""}"><button type="button" class="snd-tog" data-tog="${sm.id}" aria-pressed="${on}"><i style="background:${sm.t}"></i><i style="background:${sm.td}"></i>${sm.name}</button>`
       + `<select data-run="${sm.id}" aria-label="${sm.name} 발표 런"${on && res.runs.length ? "" : " disabled"}>${opts}</select></div>`;
@@ -1991,6 +2003,28 @@ async function sndUpdate() {                  // (re)load what the window shows
     + (S.list.some((x) => x.obs) ? `<p class="snd-foot">관측값도 모델과 같은 조건(지상과 925·850·700·500·300·200 hPa)만 골라 계산했어요. 높은 층의 이슬점은 관측이 없을 때가 많아요.</p>` : "") : "";
   sndDraw();
 }
+function sndStopPlay() {
+  const S = state.snd;
+  if (!S || !S.playing) return;
+  S.playing = false;
+  $("snd-play").textContent = "▶ 재생";
+}
+async function sndPlay() {                    // steps through the valid times, waiting for each profile to be drawn
+  const S = state.snd;
+  if (!S) return;
+  if (S.playing) { sndStopPlay(); return; }
+  S.playing = true;
+  $("snd-play").textContent = "❚❚ 멈춤";
+  const v0 = sndValids(S);
+  if (!v0.some((x) => x > S.valid)) { S.valid = v0[0]; if (S.mode === "stn") S.obsTm = (S.obsList || []).find((tm) => tmMs(tm) === S.valid) || S.obsTm; await sndUpdate(); }
+  while (state.snd === S && S.playing) {
+    await new Promise((r) => setTimeout(r, 900));
+    if (state.snd !== S || !S.playing) break;
+    if (!sndValids(S).some((x) => x > S.valid)) break;
+    await sndMove(1);
+  }
+  if (state.snd === S) sndStopPlay();
+}
 function sndMove(d) {
   const S = state.snd;
   if (!S) return;
@@ -1998,13 +2032,24 @@ function sndMove(d) {
   if (nv == null) return;
   S.valid = nv;
   if (S.mode === "stn") S.obsTm = (S.obsList || []).find((tm) => tmMs(tm) === nv) || S.obsTm;
-  sndUpdate();
+  return sndUpdate();
 }
 function sndWire() {                          // the window's buttons
   const S = () => state.snd;
   $("snd-close").onclick = () => $("snd-dlg").close();
-  $("snd-prev").onclick = () => sndMove(-1);
-  $("snd-next").onclick = () => sndMove(1);
+  $("snd-prev").onclick = () => { sndStopPlay(); sndMove(-1); };
+  $("snd-next").onclick = () => { sndStopPlay(); sndMove(1); };
+  $("snd-play").onclick = sndPlay;
+  $("snd-slider").oninput = (e) => {
+    const s = S();
+    if (!s) return;
+    sndStopPlay();
+    const v = sndValids(s), nv = v[+e.target.value];
+    if (nv == null || nv === s.valid) return;
+    s.valid = nv;
+    if (s.mode === "stn") s.obsTm = (s.obsList || []).find((tm) => tmMs(tm) === nv) || s.obsTm;
+    sndUpdate();
+  };
   $("snd-open").onclick = () => sndOpen("stn", null);
   $("snd-zin").onclick = () => sndZoom(1.4);
   $("snd-zout").onclick = () => sndZoom(1 / 1.4);
@@ -2015,6 +2060,7 @@ function sndWire() {                          // the window's buttons
   $("snd-tabs").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-mode]"), s = S();
     if (!b || !s || b.dataset.mode === s.mode) return;
+    sndStopPlay();
     if (s.mode === "pt") s.ptValid = s.valid;
     s.mode = b.dataset.mode;
     if (s.mode === "pt" && s.ptValid != null) s.valid = s.ptValid;
@@ -2023,6 +2069,7 @@ function sndWire() {                          // the window's buttons
   $("snd-series").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-tog]"), s = S();
     if (!b || !s) return;
+    sndStopPlay();
     const id = b.dataset.tog, key = id === "obs" ? "obsOn" : null, now = key ? s.obsOn : s.on[id];
     if (key) s.obsOn = !now; else s.on[id] = !now;
     sndUpdate();
@@ -2030,13 +2077,14 @@ function sndWire() {                          // the window's buttons
   $("snd-series").addEventListener("change", (e) => {
     const sel = e.target.closest("select[data-run]"), s = S();
     if (!sel || !s) return;
+    sndStopPlay();
     s.run[sel.dataset.run] = sel.value;
     sndUpdate();
   });
-  $("snd-stn-sel").onchange = (e) => { const s = S(); if (s) { s.stn = e.target.value; s.obsTm = null; sndUpdate(); } };
-  $("snd-obs-sel").onchange = (e) => { const s = S(); if (s) { s.obsTm = e.target.value; s.valid = tmMs(s.obsTm); sndUpdate(); } };
+  $("snd-stn-sel").onchange = (e) => { const s = S(); if (s) { sndStopPlay(); s.stn = e.target.value; s.obsTm = null; sndUpdate(); } };
+  $("snd-obs-sel").onchange = (e) => { const s = S(); if (s) { sndStopPlay(); s.obsTm = e.target.value; s.valid = tmMs(s.obsTm); sndUpdate(); } };
   sndGestures($("snd-chart"));
-  $("snd-dlg").addEventListener("close", () => { state.snd = null; snd.lon = snd.lat = null; sndRefresh(); });
+  $("snd-dlg").addEventListener("close", () => { sndStopPlay(); state.snd = null; snd.lon = snd.lat = null; sndRefresh(); });
 }
 function toast(msg) {
   const t = $("toast");

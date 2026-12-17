@@ -304,14 +304,17 @@ dialog.snd { max-width: 1040px; }
 .snd-stn select, .snd-ser select { padding: 6px 8px; border-radius: 8px; background: var(--card); color: var(--ink); border: 1px solid var(--line); max-width: 100%; }
 .snd-stn[hidden] { display: none; }
 .snd-msg { flex-basis: 100%; color: var(--muted); font-size: .9rem; }
-.snd-series { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.snd-series { display: flex; flex-wrap: nowrap; gap: 4px; margin-bottom: 8px; }
 .snd-ser { display: flex; align-items: center; gap: 4px; padding: 3px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); opacity: .6; }
 .snd-ser.on { opacity: 1; border-color: var(--ink); }
 .snd-tog { display: inline-flex; align-items: center; gap: 4px; padding: 5px 8px; border: 0; border-radius: 999px; background: var(--soft); color: var(--ink); font-weight: 700; cursor: pointer; }
 .snd-tog::before { content: "○"; font-weight: 400; }
 .snd-tog[aria-pressed="true"]::before { content: "✓"; }
 .snd-tog i { width: 14px; height: 6px; border-radius: 3px; display: inline-block; }
-.snd-ser select { border: 0; padding: 4px 4px; font-size: .8rem; max-width: 11em; }
+.snd-ser select { border: 0; padding: 4px 2px; font-size: .78rem; max-width: 6.2em; min-width: 0; }
+.snd-ser { min-width: 0; flex: 1 1 auto; white-space: nowrap; }
+.snd-tog { white-space: nowrap; }
+#snd-slider { margin: 4px 0; }
 #snd-zin, #snd-zout { font-size: 1.25rem; line-height: 1; }
 .snd-body { display: grid; grid-template-columns: minmax(0, 500px) minmax(0, 1fr); gap: 12px; align-items: start; }
 .snd-body.busy { opacity: .45; }
@@ -352,6 +355,7 @@ dialog.snd { max-width: 1040px; }
 .snd-help { margin-top: 6px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 0 12px; }
 .snd-help summary { padding: 10px 0; font-weight: 600; cursor: pointer; }
 .snd-help p { margin: 0 0 10px; font-size: .9rem; line-height: 1.55; }
+@media (pointer: coarse) { .snd-tools .btn { display: none; } .snd-tools { margin-top: 2px; } }
 @media (max-width: 760px) {
   .snd-body { grid-template-columns: 1fr; }
   dialog.snd .sheet-title { font-size: 1rem; }
@@ -362,9 +366,10 @@ dialog.snd { max-width: 1040px; }
   .snd-stn label { font-size: .8rem; gap: 4px; }
   .snd-stn select { padding: 4px 6px; font-size: .8rem; }
   .snd-series { gap: 4px; margin-bottom: 6px; }
-  .snd-tog { padding: 3px 7px; font-size: .8rem; }
-  .snd-tog i { width: 10px; height: 5px; }
-  .snd-ser select { font-size: .72rem; padding: 2px; max-width: 8.5em; }
+  .snd-tog { padding: 3px 6px; font-size: .78rem; gap: 3px; }
+  .snd-tog i { width: 7px; height: 4px; }
+  .snd-ser select { font-size: .7rem; padding: 2px 0; max-width: 5.6em; }
+  .snd-tog::before { display: none; }
   .snd-tools { gap: 4px; }
   .snd-tools .btn { padding: 4px 8px; min-width: 30px; font-size: .8rem; border-radius: 8px; }
   #snd-zin, #snd-zout { font-size: 1rem; }

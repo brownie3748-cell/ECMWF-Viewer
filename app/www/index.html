@@ -225,8 +225,8 @@
       <button role="tab" data-mode="stn" aria-selected="false">고층 지점</button>
     </nav>
     <div class="snd-stn" id="snd-stn" hidden>
-      <label>관측소 <select id="snd-stn-sel" aria-label="고층 관측소"></select></label>
-      <label>관측 시각 <select id="snd-obs-sel" aria-label="관측 시각"></select></label>
+      <select id="snd-stn-sel" aria-label="고층 관측소"></select>
+      <select id="snd-obs-sel" aria-label="관측 시각"></select>
       <div class="snd-msg" id="snd-stn-msg"></div>
     </div>
     <div class="snd-series" id="snd-series" aria-label="비교할 자료"></div>
@@ -249,9 +249,11 @@
       </div>
     </div>
     <div class="controls snd-controls">
-      <button id="snd-prev" class="btn" aria-label="이전 시각">◀ 이전 시각</button>
-      <button id="snd-next" class="btn" aria-label="다음 시각">다음 시각 ▶</button>
+      <button id="snd-prev" class="btn" aria-label="이전 시각">◀</button>
+      <button id="snd-play" class="btn primary" aria-label="재생">▶ 재생</button>
+      <button id="snd-next" class="btn" aria-label="다음 시각">▶</button>
     </div>
+    <input id="snd-slider" type="range" min="0" max="0" value="0" aria-label="시각">
     <details class="snd-help">
       <summary>이 그림은 어떻게 읽나요?</summary>
       <p>가로는 기온, 세로는 높이(기압, 위로 갈수록 높아요)입니다. 굵은 선은 기온, 그 옆 선은 이슬점(공기 속 수증기의 양)이에요.
