@@ -44,7 +44,6 @@
         <svg class="obs-layer" id="obs-layer" hidden></svg>
         <div class="snd-marker" id="snd-marker" hidden></div>
       </div>
-      <div class="snd-hint" id="snd-hint" hidden>점선 상자 안을 누르면 단열선도(소나타)를 볼 수 있어요</div>
       <div class="loading" id="loading" hidden>불러오는 중…</div>
     </section>
 
@@ -79,6 +78,7 @@
         <span>북태평양고기압선 (500 hPa H−50, 모든 층에 겹쳐 보기)</span>
       </label>
       <div class="wpsh-info" id="wpsh-info"></div>
+      <div class="snd-hint" id="snd-hint" hidden>점선 상자 안을 누르면 단열선도(소나타)를 볼 수 있어요</div>
       <button id="snd-open" class="btn wide" hidden>🎈 고층 지점 — 실제 관측(라디오존데)과 비교</button>
     </section>
 
@@ -232,6 +232,11 @@
     <div class="snd-body" id="snd-body">
       <div class="snd-left">
         <div class="snd-chart" id="snd-chart"></div>
+        <div class="snd-bar">
+          <button id="snd-prev" class="btn" aria-label="이전 시각">◀</button>
+          <input id="snd-slider" type="range" min="0" max="0" value="0" aria-label="시각">
+          <button id="snd-next" class="btn" aria-label="다음 시각">▶</button>
+        </div>
         <div class="snd-tools">
           <button id="snd-zin" class="btn" aria-label="확대">＋</button>
           <button id="snd-zout" class="btn" aria-label="축소">－</button>
@@ -247,11 +252,6 @@
         <div id="snd-idx"></div>
       </div>
     </div>
-    <div class="controls snd-controls">
-      <button id="snd-prev" class="btn" aria-label="이전 시각">◀</button>
-      <button id="snd-next" class="btn" aria-label="다음 시각">▶</button>
-    </div>
-    <input id="snd-slider" type="range" min="0" max="0" value="0" aria-label="시각">
     <details class="snd-help">
       <summary>이 그림은 어떻게 읽나요?</summary>
       <p>가로는 기온, 세로는 높이(기압, 위로 갈수록 높아요)입니다. 굵은 선은 기온, 그 옆 선은 이슬점(공기 속 수증기의 양)이에요.

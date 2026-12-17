@@ -1835,7 +1835,7 @@ function sndSummary(an) {
 }
 function sndTable(list) {                     // one column per profile
   const cells = list.map((sr) => sndIndexCells(sr.an)), ex = list.map((sr) => Object.fromEntries(sndExtras(sr.pr, sr.an)));
-  const head = list.length > 1 ? `<div class="snd-row snd-head"><div></div>${list.map((sr) => `<div class="snd-colh" style="color:${sr.tcol}">${sr.name}</div>`).join("")}</div>` : "";
+  const head = list.length > 1 ? `<div class="snd-row snd-head"><div></div>${list.map((sr) => `<div class="snd-colh" style="color:${sr.obs ? "var(--ink)" : sr.tcol}">${sr.name}</div>`).join("")}</div>` : "";
   let h = `<div class="snd-tbl" style="--n:${list.length}">${head}`;
   for (const [id, name, note] of SND_ROWS) {
     if (id === "mu" ? !cells.some((c) => c.mu.show) : !cells.some((c) => c[id])) continue;
@@ -1933,6 +1933,7 @@ async function sndUpdate() {                  // (re)load what the window shows
   if (S.mode === "stn") { await sndStnPrep(S); if (state.snd !== S || seq !== S.seq) return; sndResolve(S); }
   sndRenderHead(S);
   const cell = sndCellNow(S);
+  if (S.mode === "stn" && cell) { S.pt = cell; snd.lon = cell.lon; snd.lat = cell.lat; sndRefresh(); }     // the clicked point follows the station
   S.list = [];
   if (!cell) {
     S.empty = S.mode === "stn" ? "고를 수 있는 고층 관측소가 없어요." : "지도의 점선 상자 안을 눌러 지점을 고르면 여기에 나와요.";
@@ -1971,7 +1972,7 @@ async function sndUpdate() {                  // (re)load what the window shows
   const errs = out.filter((x) => x.err).map((x) => x.err);
   $("snd-sum").innerHTML = S.list.map((sr) => {
     const m = sndSummary(sr.an);
-    return `<div class="snd-sum c${m.lv}">${S.list.length > 1 ? `<b style="color:${sr.tcol}">${sr.name}</b> ` : ""}${m.txt}</div>`;
+    return `<div class="snd-sum c${m.lv}">${S.list.length > 1 ? `<b style="color:${sr.obs ? "var(--ink)" : sr.tcol}">${sr.name}</b> ` : ""}${m.txt}</div>`;
   }).join("") + errs.map((e) => `<div class="snd-warn">${e}</div>`).join("");
   $("snd-idx").innerHTML = S.list.length ? sndTable(S.list)
     + (S.list.some((x) => x.obs) ? `<p class="snd-foot">관측값도 모델과 같은 조건(지상과 925·850·700·500·300·200 hPa)만 골라 계산했어요. 높은 층의 이슬점은 관측이 없을 때가 많아요.</p>` : "") : "";
