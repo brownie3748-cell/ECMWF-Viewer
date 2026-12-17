@@ -1533,17 +1533,20 @@ function sndResolve(S) {                       // which run each model shows at 
     S.res[sm.id] = { runs, pick: pick || null };
   }
 }
-function sndValids(S) {                        // valid times (UTC ms, ascending) the ◀ ▶ buttons move through
+function sndValids(S) {                        // valid times (UTC ms, ascending) the ◀ ▶ buttons and the slider move through
   if (S.mode === "stn") return (S.obsList || []).map(tmMs).sort((a, b) => a - b);
-  const set = new Set();
-  for (const sm of SND_MODELS) {
-    const p = S.res[sm.id].pick;
-    if (S.on[sm.id] && p) for (const h of p.r.steps) set.add(tmMs(p.r.run) + h * 3600e3);
-  }
-  if (!set.size) for (const sm of SND_MODELS) {          // everything is switched off: keep the time buttons working
-    const p = S.res[sm.id].pick;
-    if (p) for (const h of p.r.steps) set.add(tmMs(p.r.run) + h * 3600e3);
-  }
+  // Every step of every run of the switched-on models, not only of the runs shown now: the list must not change while
+  // stepping (it did when a model had no run at a 3-hourly time: the list shrank and the slider thumb went back and forth)
+  const all = (onlyOn) => {
+    const set = new Set();
+    for (const sm of SND_MODELS) {
+      const mod = onlyOn && !S.on[sm.id] ? null : state.m.models.find((x) => x.id === sm.id);
+      if (mod) for (const r of mod.runs) if (r.snd) for (const h of r.steps) set.add(tmMs(r.run) + h * 3600e3);
+    }
+    return set;
+  };
+  let set = all(true);
+  if (!set.size) set = all(false);                       // everything is switched off: keep the time buttons working
   if (!set.size) return [S.valid];
   return [...set].sort((a, b) => a - b);
 }
