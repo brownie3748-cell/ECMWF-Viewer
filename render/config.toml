@@ -161,7 +161,8 @@ hl_edge_exclude_deg = 1.0
 
 [charts.snow_area]
 # msl chart: magenta hatching = expected snowfall area ("강설 예상 구역" on KMA charts, owner 2026-11-22): where at least
-# min_fraction of the window's precipitation (>= min_mm) is model snowfall (ECMWF sf / tp). KIM: none (no sf).
+# min_fraction of the window's precipitation (>= min_mm) is model snowfall (ECMWF sf / tp; GFS: share of the 6 h window
+# with snow, CSNOW average, x tp). KIM: none (no sf).
 min_mm = 0.1                    # first precipitation shading level
 min_fraction = 0.5              # snowfall share of the precipitation
 color = "#c000c0"
@@ -378,7 +379,7 @@ max_calls = 20                   # per run, a safety cap
 [sounding]
 # Click-a-point sounding (owner 2026-12-17): per rendered step a profile file of the box below (render/sounding.py); the
 # app draws the skew-T and the instability indices from it. Fields already downloaded; ~100 MB for IFS + AIFS (estimated).
-models = ["ifs", "aifs"]
+models = ["ifs", "aifs", "gfs"]
 box = { lon_min = 123.0, lon_max = 132.0, lat_min = 32.0, lat_max = 40.0 }   # dotted frame on the maps
 levels = [925, 850, 700, 500, 300, 200]
 moist_levels = [925, 850, 700, 500, 300, 200]  # dew point where q (or r at 700) is downloaded
@@ -388,16 +389,16 @@ moist_levels = [925, 850, 700, 500, 300, 200]  # dew point where q (or r at 700)
 # ~1.5 s per request (measured, M11 2026-12-17); the AWS bucket is the fallback (global file, byte ranges, ~44 MB).
 min_age_h = 3.5                  # a run's files appear ~4 h after the cycle (measured: 06Z not there at 3 h)
 levels = [1000, 925, 850, 700, 500, 300, 200]
-vars = ["HGT", "TMP", "UGRD", "VGRD", "RH", "SPFH", "PRMSL", "DPT", "PRES", "APCP"]
+vars = ["HGT", "TMP", "UGRD", "VGRD", "RH", "SPFH", "PRMSL", "DPT", "PRES", "APCP", "CSNOW"]
 nomads_levels = ["1000_mb", "925_mb", "850_mb", "700_mb", "500_mb", "300_mb", "200_mb", "2_m_above_ground",
                  "10_m_above_ground", "mean_sea_level", "surface"]
-aws_pattern = ":(HGT|TMP|UGRD|VGRD|SPFH):(1000|925|850|700|500|300|200) mb:|:RH:700 mb:|:PRMSL:|:(TMP|DPT):2 m above ground:|:(UGRD|VGRD):10 m above ground:|:PRES:surface:|:APCP:surface:"
+aws_pattern = ":(HGT|TMP|UGRD|VGRD|SPFH):(1000|925|850|700|500|300|200) mb:|:RH:700 mb:|:PRMSL:|:(TMP|DPT):2 m above ground:|:(UGRD|VGRD):10 m above ground:|:PRES:surface:|:APCP:surface:|:CSNOW:surface:"
 aws_tp_pattern = ":APCP:surface:"
 
 [site]
 retention_runs = 12             # newest complete runs kept on the published site (3 days)
 lookback_runs = 18              # how many past 6-hourly cycles to consider when polling
-process_order = ["ifs", "aifs", "aifsens", "ifsens", "gfs", "kimg", "kimr", "ifs01"]   # within a cycle: lightest model first (0.1 deg is slowest)
+process_order = ["ifs", "aifs", "aifsens", "ifsens", "gfs", "gefs", "kimg", "kimr", "ifs01"]   # within a cycle: lightest model first (0.1 deg is slowest)
 workers = 4                     # parallel render processes
 live_publish_s = 60             # a run is published step by step: its manifest entry is rewritten at most this often
                                 # (KIM: after every step). Owner 2026-11-27: "see the first steps before the last"
@@ -645,10 +646,56 @@ max_step_main = 384
 max_step_short = 384
 [models.override.site]
 retention_runs = 6
-render_version = 1
+render_version = 2              # 2: snow area on msl (csnow), sounding files; 1: first GFS charts
 [models.override.style]
 model_label = "NOAA GFS 0.25deg"
 credit = "Adapted from 'NOAA/NCEP Global Forecast System (GFS)' data, public domain (https://www.nco.ncep.noaa.gov/pmb/products/gfs/). Modified: cropped, derived and rendered."
+
+[[models]]
+id = "gefs"
+label = "GEFS"
+# Owner 2026-12-17: the same plume from the NOAA GFS ensemble (GEFS, control + 30 members, 0.5 deg). Same chart ids as the other
+# ensembles, so a switch keeps the city.
+charts = ["plume_seoul", "plume_cheongju", "plume_daejeon", "plume_gangneung", "plume_daegu", "plume_jeonju", "plume_gwangju", "plume_busan", "plume_jeju",
+          "rain_seoul", "rain_cheongju", "rain_daejeon", "rain_gangneung", "rain_daegu", "rain_jeonju", "rain_gwangju", "rain_busan", "rain_jeju"]   # 강수 graphs (owner 2026-11-27)
+[models.override.data]
+source = "ens"
+model = "gefs"
+run_hours = [0, 12]                # 00/12Z only, like GFS and ECMWF ENS
+[models.override.ens]
+provider = "gefs"                  # render/gefs.py: NOMADS grib filter, one small request per member and step
+members = 30                       # + control
+rate_per_min = 100                 # NOMADS asks for fewer than ~120 requests a minute
+min_age_h = 5
+max_missing_members = 3
+# Points (ASOS station coordinates, rounded): one plume chart "plume_<id>" each; the download is the same for any
+# number of points. Coastal points (Gangneung, Busan, Jeju) are bilinear on 0.25 deg and may include sea points.
+points = [
+  { id = "seoul", name = "Seoul", lat = 37.57, lon = 126.97, stn = 108 },
+  { id = "cheongju", name = "Cheongju", lat = 36.64, lon = 127.44, stn = 131 },
+  { id = "daejeon", name = "Daejeon", lat = 36.37, lon = 127.37, stn = 133 },
+  { id = "gangneung", name = "Gangneung", lat = 37.75, lon = 128.89, stn = 105 },
+  { id = "daegu", name = "Daegu", lat = 35.88, lon = 128.62, stn = 143 },
+  { id = "jeonju", name = "Jeonju", lat = 35.82, lon = 127.15, stn = 146 },     # owner 2026-11-29
+  { id = "gwangju", name = "Gwangju", lat = 35.17, lon = 126.89, stn = 156 },
+  { id = "busan", name = "Busan", lat = 35.1, lon = 129.03, stn = 159 },
+  { id = "jeju", name = "Jeju", lat = 33.51, lon = 126.53, stn = 184 },
+]
+max_step = 384
+every_h = 6
+parallel_steps = 3
+source_order = ["nomads"]
+title = "{name} 500hPa Height, 850hPa / 2m Temperature, all members"
+title_rain = "{name} 850 / 925hPa Equivalent Potential Temperature, 6h Precipitation, all members"
+# [value, opacity, colour (default red)], drawn only inside the plotted range: -8 C at 850 hPa fainter; 500 hPa 5880 gpm
+# (red, WPSH edge) and 5400 gpm (blue, cold trough) half transparent (owner 2026-11-25); theta-e 850 / 925 hPa:
+# 333 K red, 279 K blue, the same style (owner 2026-11-27)
+ref_lines = { t850 = [[0.0, 1.0], [-8.0, 0.4]], t2m = [[0.0, 1.0]], z500 = [[5880.0, 0.5, "#e00000"], [5400.0, 0.5, "#1f4fd0"]], te850 = [[333.0, 0.5, "#e00000"], [279.0, 0.5, "#1f4fd0"]], te925 = [[333.0, 0.5, "#e00000"], [279.0, 0.5, "#1f4fd0"]] }
+[models.override.site]
+render_version = 3              # 3: 5880 / 5400 gpm lines; 2: 500 hPa height panel (owner 2026-11-25)
+[models.override.style]
+model_label = "NOAA GEFS 0.5deg"
+credit = "Adapted from 'NOAA/NCEP Global Ensemble Forecast System (GEFS)' data, public domain (https://www.nco.ncep.noaa.gov/pmb/products/gefs/). Modified: point values extracted and plotted."
 
 [[models]]
 id = "kimg"

@@ -29,7 +29,6 @@ def test_gfs_model_config():
     assert steps[:3] == [0, 6, 12] and steps[-1] == 384 and len(steps) == 65
     assert fetch.tp_window(150, cfg) == 6 and cfg["site"]["retention_runs"] == 6
     assert cfg["data"]["run_hours"] == [0, 12] and not cfg["site"].get("zoom")
-    assert cfg["model_id"] not in cfg["sounding"]["models"]
     assert len(cfg["site"]["charts"]) == 26
 
 
@@ -67,3 +66,33 @@ def test_fallback_to_aws_and_incomplete_file(tmp_path, monkeypatch):
         raise AssertionError("expected a failure")
     except RuntimeError as e:
         assert "all GFS sources failed" in str(e)
+
+
+def test_gfs_snow_and_sounding_config():
+    cfg = _cfg()
+    assert "gfs" in cfg["sounding"]["models"]
+    assert ":CSNOW:surface:" in cfg["gfs"]["aws_pattern"] and "CSNOW" in cfg["gfs"]["vars"]
+
+
+def test_msl_snow_area_from_csnow():
+    """Precipitation 2 mm in the window, snow share 0.8 in the west half, 0.2 in the east half: hatch only the west."""
+    from render import derive
+    acc = np.full((4, 4), 2.0)
+    share = np.zeros((4, 4))
+    share[:, :2] = 0.8
+    share[:, 2:] = 0.2
+    m = derive.snow_area(acc, acc * share, 0.1, 0.5)
+    assert m[:, :2].all() and not m[:, 2:].any()
+
+
+def test_gefs_config_and_bilinear():
+    from render import ens, gefs
+    cfg = config.for_model(config.load(), "gefs")
+    assert ens.is_ens(cfg) and isinstance(sources.make_sources(cfg), gefs.GefsSource)
+    st = ens.steps(cfg, 12)
+    assert st[:3] == [0, 6, 12] and st[-1] == 384 and len(st) == 65
+    assert len(cfg["site"]["charts"]) == 18 and cfg["data"]["run_hours"] == [0, 12]
+    assert gefs.member_name(0) == "gec00" and gefs.member_name(7) == "gep07"
+    lat, lon = np.array([38.0, 37.5, 37.0]), np.array([126.0, 126.5, 127.0])       # N -> S, like the NOMADS cut
+    vals = np.add.outer(lat, lon * 0.0) + lon[None, :] * 10.0
+    assert abs(gefs.bilinear(vals, lat, lon, 37.25, 126.75) - (37.25 + 1267.5)) < 1e-6
