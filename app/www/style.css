@@ -242,7 +242,11 @@ dialog.sheet::backdrop { background: rgba(10, 20, 20, .6); }
   body { padding-left: calc(100vw - var(--rw)); }
   .topbar { margin-left: calc(-1 * (100vw - var(--rw))); padding: 10px 16px; }
   .topbar h1 { font-size: 1.25rem; margin-right: 12px; }
-  .run-select { flex: 0 1 420px; margin-right: auto; }
+  .topbar h1 { margin-right: auto; }
+  nav + .run-select, .chips + .run-select { display: block; margin: 4px 12px 0; }
+  .chips + .run-select select { width: auto; max-width: 100%; min-width: 150px; padding: 4px 8px; font-size: .82rem;
+    border-radius: 8px; background: var(--card); }
+  .chips + .run-select::before { content: "발표 런"; font-size: .8rem; color: var(--muted); margin-right: 6px; }
   main > .viewer { position: fixed; left: 16px; top: 72px; width: calc(100vw - var(--rw) - 40px);
     height: calc(100vh - 88px); aspect-ratio: auto; border: 1px solid var(--line); }
   .zoom-btns { display: flex; flex-direction: column; gap: 6px; position: absolute; right: 12px; bottom: 12px; z-index: 3; }

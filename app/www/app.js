@@ -1428,7 +1428,16 @@ function enableZoom(viewer, layer) {
 }
 
 // ------------------------------------------------------------------ wiring
+// PC: the run selector sits under the chart chips (small); elsewhere it stays in the top bar
+function placeRunSelect() {
+  const mq = window.matchMedia("(min-width: 1000px) and (hover: hover)");
+  const lab = document.querySelector(".run-select");
+  const move = () => { if (mq.matches) $("charts").after(lab); else document.querySelector(".topbar").insertBefore(lab, $("reload")); };
+  move();
+  mq.addEventListener("change", move);
+}
 function wire() {
+  placeRunSelect();
   applyTheme();
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
   $("theme").onclick = toggleTheme;
