@@ -230,3 +230,57 @@ dialog.sheet::backdrop { background: rgba(10, 20, 20, .6); }
 .obs-layer circle { fill: #e00000; }
 .obs-layer .obs-end { stroke: #555; stroke-width: 1; stroke-dasharray: 4 3; }
 .main-tabs button { font-size: .9rem; }
+
+/* zoom buttons (PC only, see below) */
+.zoom-btns { display: none; }
+
+/* ---- PC layout (owner 2026-12-17): picture fixed on the left and sized to the window, all controls in one column on
+   the right; the wheel scrolls the page (Ctrl + wheel or the buttons zoom); chips and models wrap instead of scrolling
+   sideways. Phones / tablets in portrait keep the single column above. */
+@media (min-width: 1000px) and (hover: hover) {
+  :root { --rw: clamp(400px, 34vw, 500px); font-size: 18px; }
+  body { padding-left: calc(100vw - var(--rw)); }
+  .topbar { margin-left: calc(-1 * (100vw - var(--rw))); padding: 10px 16px; }
+  .topbar h1 { font-size: 1.25rem; margin-right: 12px; }
+  .topbar h1 { margin-right: auto; }
+  .timebar .run-select { grid-area: run; }
+  .timebar .run-select select { width: auto; min-width: 140px; padding: 6px 8px; font-size: .85rem; border-radius: 8px; background: var(--card); }
+  :root { --tbh: 124px; --pw: calc(100vw - var(--rw) - 96px); }          /* --pw: width of the picture and the play bar */
+  main > .viewer { position: fixed; left: 16px; top: 72px; width: var(--pw);
+    height: calc(100vh - 72px - var(--tbh) - 24px); aspect-ratio: auto; border: 1px solid var(--line); }
+  /* play bar fixed right under the picture, same width */
+  main > .timebar { position: fixed; left: 16px; bottom: 12px; width: var(--pw); height: var(--tbh); margin: 0;
+    padding: 8px 14px; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "valid run ctrl" "slider slider cmp";
+    gap: 4px 14px; align-items: center; align-content: center; }
+  .timebar .valid { grid-area: valid; text-align: left; min-width: 0; }
+  .timebar .valid-kst { font-size: 1.3rem; }
+  .timebar .valid-kst { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .timebar .valid-sub { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.25; }
+  .timebar .controls { grid-area: ctrl; margin: 0; }
+  .timebar #slider { grid-area: slider; margin: 0; }
+  .timebar .btn.wide { grid-area: cmp; width: auto; margin: 0; padding: 7px 12px; font-size: .9rem; }
+  /* zoom buttons: in the gap right of the picture, never over it */
+  main > .zoom-btns { display: flex; flex-direction: column; gap: 6px; position: fixed; top: 72px; left: calc(var(--pw) + 24px); z-index: 3; }
+  .zoom-btns button { width: 44px; height: 44px; border-radius: 12px; border: 1.5px solid var(--accent);
+    background: rgba(255, 255, 255, .92); color: var(--accent-strong); font-size: 1.4rem; font-weight: 700; cursor: pointer; }
+  .zoom-btns button:hover { background: var(--accent); color: var(--accent-ink); }
+  .viewer.small .zoom-btns { display: none; }
+  .main-tabs, .models, .tabs { margin-left: 12px; margin-right: 12px; }
+  .main-tabs { margin-top: 12px; }
+  .main-tabs button { font-size: 1.05rem; padding: 10px 0; }
+  .models { flex-wrap: wrap; padding: 10px 0 0; }
+  .model { flex: 1 1 auto; min-width: 84px; font-size: .92rem; padding: 9px 6px; }
+  .model:hover:not(:disabled):not(.on) { background: var(--soft); }
+  .ens-models .model-split .model.seg { min-width: 0; }
+  .chips { position: static; flex-wrap: wrap; overflow: visible; padding: 10px 12px 2px; background: none; }
+  .chip { padding: 7px 13px; font-size: .95rem; }
+  .chip-group .cg-name { font-size: .95rem; }
+  main { padding: 4px 12px 32px; }
+  .btn:hover:not(:disabled), .step:hover:not(.na) { filter: brightness(.95); }
+  .step { padding: 8px 0; font-size: .88rem; }
+  .steps { grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); }
+  .steps.runs { grid-template-columns: repeat(auto-fill, minmax(86px, 1fr)); }
+    .valid-sub { font-size: .95rem; }
+  .btn { padding: 12px 18px; font-size: 1.05rem; }
+  .pubtimes { font-size: .9rem; }
+}
