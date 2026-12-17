@@ -383,10 +383,21 @@ box = { lon_min = 123.0, lon_max = 132.0, lat_min = 32.0, lat_max = 40.0 }   # d
 levels = [925, 850, 700, 500, 300, 200]
 moist_levels = [925, 850, 700, 500, 300, 200]  # dew point where q (or r at 700) is downloaded
 
+[gfs]
+# NOAA GFS 0.25 deg (render/gfs.py). NOMADS cuts the read region on the server: ~8.5 MB per step for these fields,
+# ~1.5 s per request (measured, M11 2026-12-17); the AWS bucket is the fallback (global file, byte ranges, ~44 MB).
+min_age_h = 3.5                  # a run's files appear ~4 h after the cycle (measured: 06Z not there at 3 h)
+levels = [1000, 925, 850, 700, 500, 300, 200]
+vars = ["HGT", "TMP", "UGRD", "VGRD", "RH", "SPFH", "PRMSL", "DPT", "PRES", "APCP"]
+nomads_levels = ["1000_mb", "925_mb", "850_mb", "700_mb", "500_mb", "300_mb", "200_mb", "2_m_above_ground",
+                 "10_m_above_ground", "mean_sea_level", "surface"]
+aws_pattern = ":(HGT|TMP|UGRD|VGRD|SPFH):(1000|925|850|700|500|300|200) mb:|:RH:700 mb:|:PRMSL:|:(TMP|DPT):2 m above ground:|:(UGRD|VGRD):10 m above ground:|:PRES:surface:|:APCP:surface:"
+aws_tp_pattern = ":APCP:surface:"
+
 [site]
 retention_runs = 12             # newest complete runs kept on the published site (3 days)
 lookback_runs = 18              # how many past 6-hourly cycles to consider when polling
-process_order = ["ifs", "aifs", "aifsens", "ifsens", "kimg", "kimr", "ifs01"]   # within a cycle: lightest model first (0.1 deg is slowest)
+process_order = ["ifs", "aifs", "aifsens", "ifsens", "gfs", "kimg", "kimr", "ifs01"]   # within a cycle: lightest model first (0.1 deg is slowest)
 workers = 4                     # parallel render processes
 live_publish_s = 60             # a run is published step by step: its manifest entry is rewritten at most this often
                                 # (KIM: after every step). Owner 2026-11-27: "see the first steps before the last"
@@ -617,6 +628,27 @@ render_version = 3              # 3: 5880 / 5400 gpm lines; 2: 500 hPa height pa
 [models.override.style]
 model_label = "ECMWF IFS ENS 0.25deg"
 credit = "Adapted from 'ECMWF IFS 15-day Ensemble Forecast Data' by ECMWF, CC BY 4.0 (https://data.ecmwf.int/forecasts/). Modified: point values extracted and plotted."
+
+[[models]]
+id = "gfs"
+label = "GFS 0.25°"
+charts = "all"
+# Owner 2026-12-17: 00/12Z only, 6-hourly to +384 h, 3 days kept (6 runs). Estimated ~186 MB and ~1.7k R2 writes per run.
+[models.override.data]
+source = "gfs"
+run_hours = [0, 12]
+grid_deg = 0.25
+publish_every_h = 6
+tp_short_accum_h = 6
+tp_long_accum_h = 6
+max_step_main = 384
+max_step_short = 384
+[models.override.site]
+retention_runs = 6
+render_version = 1
+[models.override.style]
+model_label = "NOAA GFS 0.25deg"
+credit = "Adapted from 'NOAA/NCEP Global Forecast System (GFS)' data, public domain (https://www.nco.ncep.noaa.gov/pmb/products/gfs/). Modified: cropped, derived and rendered."
 
 [[models]]
 id = "kimg"
@@ -874,43 +906,3 @@ max_calls_per_run = 400
 title = "{window}h Precipitation (mm)"
 credit = "Source: KMA API Hub, short-range / ultra-short-range forecast grid (KOGL Type 1, Korea Meteorological Administration). Drawn on this map."
 
-# ---------------------------------------------------------------------------------------------- KMA forecast images
-# "예보" tab (owner 2026-11-26): the KMA API Hub's ready-made grid forecast images, 초단기예보 (ultra-short, every hour
-# here, +0..+5 h) and 단기예보 (short-range, 8 issuances a day, to the end of D+3). Fetched by `python -m render dfs`
-# (workflow forecast.yml, its own schedule and concurrency group) and published under dfs/ with dfs/index.json.
-# Measured 2026-11-26 (measure M9, rounds 1-3): PNG 601x1034 at size=600 (16-64 KB), 1001x1723 at size=1000 (~90 KB),
-# 1-3 s per request (some up to 17 s); bare maps, no legend or time (no mode / legend option changes that); an unavailable time returns a grey "no data" map, an unknown element a 172-byte blank.
-[dfs]
-base = "https://apihub.kma.go.kr/api/typ03/cgi/dfs/"
-query = "data0=GEMD&data1={var}&tm_fc={fc}&tm_ef={ef}&dtm=H0&map=G1&mask=M&color=E&size=1000&effect=NTL&overlay=S&zoom_rate=2&zoom_level=0&zoom_x=0000000&zoom_y=0000000&auto_man=m&mode=I"
-prefix = "dfs/"
-keep_issuances = 2                 # per product: the newest and the one before (an app mid-load keeps working)
-parallel = 2                       # 4 in parallel: many dropped connections (first real run, 2026-11-26)
-timeout_s = 25                     # images take 1-3 s (some up to 17 s); a 60 s wait per dead request cost minutes
-time_budget_min = 30               # stop starting elements after this; the next run resumes (job limit 45 min)
-est_bytes_per_image = 100_000     # size=1000: ~90 KB measured
-credit = "Source: KMA API Hub, 초단기예보 / 단기예보 grid images (KOGL Type 1, Korea Meteorological Administration). Unmodified."
-max_calls_per_day = 8000           # own cap; about 6,500 a day expected (estimated: a short-range issuance is ~700 calls,
-                                   # 8 a day, + ultra-short ~38 an hour). KIM uses about 4,100; the hub allows 20,000.
-                                   # Bytes: this job and KIM together stay under kma_quota.max_bytes_per_day.
-# Chips: id -> (label, 초단기 element, 단기 element); "" = the product has no such image.
-elements = [
-  { id = "tmp", label = "기온", vsrt = "T1H", shrt = "T3H" },
-  { id = "pty", label = "강수형태", vsrt = "PTY", shrt = "PTY" },
-  { id = "sky", label = "하늘상태", vsrt = "SKY", shrt = "SKY" },
-  { id = "pcp", label = "강수량", vsrt = "RN1", shrt = "R06" },
-  { id = "pop", label = "강수확률", vsrt = "", shrt = "POP" },
-  { id = "sno", label = "적설", vsrt = "", shrt = "S06" },
-  { id = "reh", label = "습도", vsrt = "REH", shrt = "REH" },
-  { id = "wsd", label = "풍속", vsrt = "WSD", shrt = "WSD" },
-]
-[dfs.vsrt]
-cgi = "nph-dfs_vsrt_ana2"
-min_age_min = 15                   # fetch the HH:00 issue from HH:15
-max_lead_h = 6                     # +0..+5 h measured; +6 h is "no data" (the probe stops at the first one)
-[dfs.shrt]
-cgi = "nph-dfs_shrt_ana_5d"
-extra = "&interval=1"
-issue_hours_kst = [5, 17]          # main issuances only (owner 2026-12-06): others change little; ~-3.7k R2 writes/day estimated
-min_age_min = 30                   # issued about HH:10
-max_lead_h = 120                   # 08 KST issuance: data to +88 h (end of D+3), measured; stop at the first "no data"

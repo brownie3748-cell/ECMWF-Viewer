@@ -32,7 +32,7 @@ const ANOM_CHIPS = [
 ];
 const isAnom = (id) => (id || "").startsWith("a_");
 // Chips of one level form one long button: the level on the left, its elements as segments (owner 2026-11-27).
-// [group label, [[chart id, segment label], ...]]; charts in no group stay single chips (cities, 예보 elements).
+// [group label, [[chart id, segment label], ...]]; charts in no group stay single chips (cities).
 const CHIP_GROUPS = [
   ["500", [["gz500", "고도"], ["gz500_wide", "광역"]]],
   ["지상", [["msl", "강수"], ["snow", "강설"], ["t2m", "기온"]]],
@@ -124,21 +124,15 @@ function runLabel(s) {
   return `${fmtKst(d)} 발표 (${String(d.getUTCHours()).padStart(2, "0")}UTC 런)`;
 }
 
-// 차트 tab: 예보 elements <-> map charts (owner 2026-11-30: switching keeps the valid time and the nearest element).
-// 예보-only elements go to the surface chart that shows the same thing best (강수 -> 지상 강수, 습도 -> 지상 기온).
-const DFS_TO_MAP = { dfs_tmp: "t2m", dfs_pty: "msl", dfs_sky: "msl", dfs_pcp: "msl", dfs_pop: "msl", dfs_sno: "snow",
-                     dfs_reh: "t2m", dfs_wsd: "msl" };
-const MAP_TO_DFS = { t2m: "dfs_tmp", a_t2m: "dfs_tmp", msl: "dfs_pcp", snow: "dfs_sno" };
-
 // ------------------------------------------------------------------ manifest helpers
 const M = () => state.m.models.find((x) => x.id === state.model) || state.m.models[0];
 const chartIn = (mod, id) => mod.charts.find((c) => c.id === id && !c.overlay_of);
 const chartDef = (id) => M().charts.find((c) => c.id === id);
 // Ensemble meteogram models (graph charts only): lower model row, own chips, always the newest run.
 const isEns = (mod) => mod.charts.length > 0 && mod.charts.every((c) => c.domain === "graph");
-// Model kinds: map charts, ensemble meteograms (lower row), KMA forecast images (예보). Each kind has its own chips.
-const kindOf = (mod) => (["dfs", "cmp"].includes(mod.kind) ? mod.kind : isEns(mod) ? "ens" : "map");
-// Main tabs (owner 2026-11-28): 차트 (map models and 예보), 그래프 (meteograms; was 앙상블 until 2026-12-07), 강수 비교. Each tab keeps its own view
+// Model kinds: map charts, ensemble meteograms (lower row), 강수 비교 sources. Each kind has its own chips.
+const kindOf = (mod) => (mod.kind === "cmp" ? "cmp" : isEns(mod) ? "ens" : "map");
+// Main tabs (owner 2026-11-28): 차트 (map models), 그래프 (meteograms; was 앙상블 until 2026-12-07), 강수 비교. Each tab keeps its own view
 // (model, run, valid time, chart) while another tab is open.
 const tabOf = (mod) => ({ ens: "ens", cmp: "cmp" })[kindOf(mod)] || "map";
 function chartKind(id) {
@@ -155,7 +149,7 @@ const run = () => M().runs[state.runIdx];
 // Hourly charts (KIM 한반도 surface charts) also have the run's surface-only hourly steps.
 function stepsFor(r, chartId) {
   if (r.charts && !r.charts.includes(chartId)) return [];   // ENS: a run rendered before this graph existed
-  if (r.urls) return Object.keys(r.urls[chartId] || {}).map(Number).sort((a, b) => a - b);   // 예보: per-chart frames
+  if (r.urls) return Object.keys(r.urls[chartId] || {}).map(Number).sort((a, b) => a - b);   // 강수 비교: per-chart frames
   const c = chartDef(chartId);
   const min = c.min_step || 0;
   const all = c.hourly && r.hourly_steps ? [...r.steps, ...r.hourly_steps].sort((a, b) => a - b) : r.steps;
@@ -299,11 +293,7 @@ async function loadManifest() {
   return m;
 }
 
-// ------------------------------------------------------------------ 예보 (KMA forecast images)
-// dfs/index.json (written by forecast.yml): the newest 초단기예보 / 단기예보 issuances and their frames. The 예보
-// model has two "runs", one per mode, built here from the current hour (KST) on:
-//   0: 초단기예보 for its hours (+0..+5 h), then 단기예보;  1: 단기예보 only.
-const DFS_MODES = ["초단기 → 단기", "단기만"];
+// ------------------------------------------------------------------ KST time keys
 function kstKey(d) {                      // Date -> "YYYYMMDDHH" in KST
   const k = addH(d, 9);
   return `${k.getUTCFullYear()}${String(k.getUTCMonth() + 1).padStart(2, "0")}${String(k.getUTCDate()).padStart(2, "0")}${String(k.getUTCHours()).padStart(2, "0")}`;
@@ -314,49 +304,6 @@ function kstKeyDate(s) {                  // "YYYYMMDDHH" (KST) -> Date
 function issueLabel(product, fc) {        // fc "YYYYMMDDHHMM" KST
   return `${product === "vsrt" ? "초단기예보" : "단기예보"} ${+fc.slice(4, 6)}/${+fc.slice(6, 8)} ${fc.slice(8, 10)}:${fc.slice(10, 12)} 발표`;
 }
-function buildForecastRuns(dfs, now) {
-  const base = kstKeyDate(kstKey(now));   // the current hour
-  const baseUtc = `${base.getUTCFullYear()}${String(base.getUTCMonth() + 1).padStart(2, "0")}${String(base.getUTCDate()).padStart(2, "0")}${String(base.getUTCHours()).padStart(2, "0")}`;
-  const runs = DFS_MODES.map((label, mode) => ({ run: baseUtc + "m" + mode, label, steps: [], urls: {}, srcs: {}, wpsh: null }));
-  for (const e of dfs.elements) {
-    const id = "dfs_" + e.id;
-    runs.forEach((r, mode) => {
-      const urls = {}, srcs = {};
-      const add = (p) => {
-        const v = e[p];
-        // newest issuance that has this element (a new issuance is published element by element)
-        const iss = v && (dfs.products[p] || []).slice().reverse().find((x) => (x.frames[v] || []).length);
-        if (!iss) return;
-        for (const ef of iss.frames[v]) {
-          const step = Math.round((kstKeyDate(ef) - base) / 3600e3);
-          if (step < 0) continue;
-          urls[step] = `${state.base}dfs/${p}/${iss.fc}/${v}_${ef}.png`;
-          srcs[step] = issueLabel(p, iss.fc);
-        }
-      };
-      add("shrt");
-      if (mode === 0) add("vsrt");          // 초단기 replaces 단기 where it has the hour
-      r.urls[id] = urls;
-      r.srcs[id] = srcs;
-    });
-  }
-  for (const r of runs) r.steps = [...new Set(Object.values(r.urls).flatMap((u) => Object.keys(u).map(Number)))].sort((a, b) => a - b);
-  return runs;
-}
-async function addForecastModel(m) {
-  try {
-    const res = await fetch(state.base + "dfs/index.json?t=" + Date.now(), { cache: "no-store" });
-    if (!res.ok) return;
-    const dfs = await res.json();
-    const runs = buildForecastRuns(dfs, new Date());
-    if (!runs.some((r) => r.steps.length)) return;
-    m.models.push({ id: "dfs", kind: "dfs", label: "예보", attribution: dfs.attribution, latest: null, runs,
-                    charts: dfs.elements.map((e) => ({ id: "dfs_" + e.id, title: e.label, domain: "dfs" })) });
-  } catch (e) {
-    console.warn("예보 자료 없음", e);      // the other models work without it
-  }
-}
-
 // ------------------------------------------------------------------ 강수 비교 (radar vs models vs 예보)
 // compare/index.json (forecast.yml): the Radar Center's 1 h / 3 h accumulation images and the KMA forecast-grid maps
 // per issuance, for the last hours (KST). Model maps (cmp<window>_<step>) are in each run (manifest r.cmp). Every
@@ -577,7 +524,6 @@ async function init(keepView, toLatest) {
     const prev = state.m && run() ? run().run : null;
     const prevValid = state.m && prev ? currentValid() : null;
     state.m = await loadManifest();
-    await addForecastModel(state.m);
     await addCompareModels(state.m);
     await addGraphModels(state.m);
     await loadObs();
@@ -600,8 +546,6 @@ async function refreshLive() {
   try {
     const m = await loadManifest();
     if (m.generated_utc === state.m.generated_utc) return;
-    const dfs = state.m.models.find((x) => x.kind === "dfs");
-    if (dfs) m.models.push(dfs);                // 예보 has its own index (forecast.yml), kept as it is
     m.models.push(...buildCompareModels(m, state.cmpIndex, state.cmpNow));   // model maps of the new runs, same radar hours
     m.models.push(...(state.graphModels || []));               // KIMG / KIML graphs: their own index (tcomp.yml)
     const prev = run() ? run().run : null;
@@ -692,10 +636,6 @@ function selectModel(id, keepRun, keepValid, findValid) {
     state.chart = anom ? anom.id : near && chartIn(mod, near) ? near
       : chartIn(mod, "gz500") ? "gz500" : mod.charts.find((c) => !c.overlay_of).id;
   }
-  if (kind === "dfs") {
-    if (keepRun && mod.runs[state.runIdx].run === keepRun) localStorage.setItem("dfs_mode", String(state.runIdx));   // from 강수 비교
-    else state.runIdx = Math.min(+(localStorage.getItem("dfs_mode") || 0), mod.runs.length - 1);
-  }
   if (kind === "ens" && !keepRun) {             // newest run that has this graph (강수: runs from 2026-11-27 on)
     for (let i = mod.runs.length - 1; i >= 0; i--) {
       if (stepsFor(mod.runs[i], state.chart).length) { state.runIdx = i; break; }
@@ -776,18 +716,15 @@ function selectMain(tab) {
   const want = v ? v.model : localStorage.getItem("model_" + tab);
   const def = mods.find((x) => x.id === state.m.default_model) || mods[0];
   const id = mods.some((x) => x.id === want) ? want : def.id;
-  // 강수 비교 -> 차트 (owner 2026-12-07): open the model and run picked there, at the same valid time; 단기 / 초단기
-  // open 예보 (초단기 → 단기 / 단기만), on its 강수량 element when the 차트 tab had no element of 예보 yet
+  // 강수 비교 -> 차트 (owner 2026-12-07): open the model and run picked there, at the same valid time (단기 / 초단기
+  // are not map models: no jump)
   const from = state.views.cmp && state.views.cmp.model;
   if (tab === "map" && leaving === "cmp" && from && from.startsWith("cmp_") && from !== "cmp_radar" && state.views.cmp.run) {
-    const src = from.slice(4), fc = src === "shrt" || src === "vsrt";
-    const target = state.m.models.find((x) => (fc ? x.kind === "dfs" : x.id === src) && x.runs.length);
+    const src = from.slice(4);
+    const target = state.m.models.find((x) => x.id === src && x.runs.length);
     if (target) {
-      const r = fc ? (target.runs.find((x) => x.run.endsWith("m" + (src === "vsrt" ? 0 : 1))) || {}).run : state.views.cmp.run;
-      if (v && chartIn(target, v.chart)) state.chart = v.chart;
-      else if (fc && chartIn(target, "dfs_pcp")) state.chart = "dfs_pcp";
-      else if (v) state.chart = v.chart;
-      selectModel(target.id, r, state.views.cmp.valid);
+      if (v) state.chart = v.chart;
+      selectModel(target.id, state.views.cmp.run, state.views.cmp.valid);
       return;
     }
   }
@@ -819,13 +756,6 @@ function buildModels() {
       if (mod.id === state.model || b.disabled) return;
       stop();
       if (isEns(mod)) selectModel(mod.id, null, null, false);     // meteograms: newest run
-      else if (mod.kind === "dfs") {               // map -> 예보: the nearest element, same valid time
-        if (kindOf(M()) === "map") {
-          const want = MAP_TO_DFS[state.chart] || localStorage.getItem("chart_dfs") || "dfs_pcp";
-          if (chartIn(mod, want)) state.chart = want;
-        }
-        selectModel(mod.id, null, isEns(M()) ? null : currentValid(), false);
-      }
       // 강수 비교: the same valid hour in the newest run of the new source that has it
       // 강수 비교: the run last picked for this source if it has the valid hour, else the newest that has it
       else if (mod.kind === "cmp") {
@@ -834,16 +764,9 @@ function buildModels() {
         if (w && chartIn(mod, w)) state.chart = w;
         selectModel(mod.id, state.cmpRun[mod.id] || null, v, true);
       }
-      // from another map model: keep the run and valid time; from a graph or 예보: the newest run (owner 2026-11-27:
+      // from another map model: keep the run and valid time; from a graph: the newest run (owner 2026-11-27:
       // AIFS-ENS 18Z -> AIFS stayed on 18Z although 00Z was there)
       else if (kindOf(M()) === "map") selectModel(mod.id, run() ? run().run : null, currentValid(), true);
-      // 예보 -> map (owner 2026-11-30): the matching chart, on the newest run that has the same valid time
-      else if (kindOf(M()) === "dfs") {
-        const want = DFS_TO_MAP[state.chart];
-        const v = currentValid();
-        if (want && chartIn(mod, want)) state.chart = want;
-        selectModel(mod.id, null, v, true);
-      }
       else selectModel(mod.id, null, null, false);
     };
     nav.appendChild(b);
@@ -957,7 +880,7 @@ function buildChartPicker() {
 function updateChartPicker() {
   document.querySelectorAll(".chip").forEach((b) => {
     const ok = !!chartIn(M(), b.dataset.id);
-    b.hidden = chartKind(b.dataset.id) !== kindOf(M())      // map chips / cities (meteograms) / 예보 elements
+    b.hidden = chartKind(b.dataset.id) !== kindOf(M())      // map chips / cities (meteograms)
       || (isEns(M()) && ensGroup(b.dataset.id) !== ensGroup(state.chart))    // ENS: cities of 기온 or 강수 only
       || (kindOf(M()) === "map" && isAnom(b.dataset.id) !== isAnom(state.chart));   // 차트 or 편차 tab
     b.disabled = !ok;
@@ -1133,9 +1056,9 @@ function pump(gen) {
 let gridKey = "";
 function render() {
   const r = run();
-  $("run").classList.toggle("latest", M().kind !== "dfs" && state.runIdx === M().runs.length - 1);
+  $("run").classList.toggle("latest", state.runIdx === M().runs.length - 1);
   const steps = stepsFor(r, state.chart);
-  if (!steps.length) {                       // 예보: this mode / element has no images yet (e.g. 단기 still coming)
+  if (!steps.length) {                       // e.g. a 강수 비교 source without frames yet
     updateModels();
     updateChartPicker();
     $("valid-kst").textContent = "–";
@@ -1146,8 +1069,7 @@ function render() {
     $("steps-count").textContent = "0";
     gridKey = "";
     setStatus(isEns(M()) ? "이 런에는 이 그래프가 없어요. 다른 런을 골라 주세요."
-      : M().kind !== "dfs" ? "이 런에는 이 차트가 없어요. 다른 런을 골라 주세요."
-      : "이 방식의 예보 그림이 아직 없어요. 잠시 뒤 ⟳ 를 눌러 주세요.");
+      : "이 런에는 이 차트가 없어요. 다른 런을 골라 주세요.");
     return;
   }
   if (/^이 (방식의|런에는)/.test($("status").textContent)) setStatus("");
@@ -1175,7 +1097,7 @@ function render() {
   const ens = isEns(M());                     // meteogram: one image per run, the play bar moves through the runs
   ["controls", "slider", "steps-card"].forEach((id) => { $(id).hidden = false; });
   $("toggles").hidden = ens || M().kind === "cmp";      // no WPSH line
-  $("compare").hidden = ens || ["dfs", "cmp"].includes(M().kind);   // 그래프: the play bar steps through runs (owner 2026-12-07)
+  $("compare").hidden = ens || M().kind === "cmp";   // 그래프: the play bar steps through runs (owner 2026-12-07)
   $("compare").textContent = ens ? "과거 런 비교" : "과거 런 비교 (같은 시각)";
   // meteogram: the end of the forecast ("12/11(금) 3시까지"); older manifests without end_step: the run time
   $("valid-kst").textContent = ens && r.end_step != null ? `${fmtKst(addH(parseRun(r.run), r.end_step))}까지`
@@ -2210,7 +2132,6 @@ function wire() {
     stop();
     const v = currentValid();
     state.runIdx = +e.target.value;
-    if (M().kind === "dfs") localStorage.setItem("dfs_mode", String(state.runIdx));
     setStepNear(v);
     render();
   };
