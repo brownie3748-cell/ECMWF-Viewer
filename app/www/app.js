@@ -1627,9 +1627,9 @@ function sndValids(S) {                        // valid times (UTC ms, ascending
 
 // ---- the skew-T drawing (SVG). The view is a window on the (skewed temperature, ln p) plane: zoom, pan and the level
 // buttons change the window and the SVG is drawn again, so labels, wind barbs and the clip stay where they are.
-const SK = { W: 480, H: 520, L: 46, T: 26, PW: 300, PH: 440, PB: 1050, K: 34, BX0: 376, BDX: 36 };
-const SK_DEF = { x0: -40, x1: 46, y0: Math.log(200), y1: Math.log(1050) };
-const SK_LIM = { x0: -110, x1: 80, y0: Math.log(100), y1: Math.log(1060), minY: 0.1 };
+const SK = { W: 480, H: 520, L: 46, T: 26, PW: 300, PH: 440, PB: 1050, K: 24, BX0: 376, BDX: 36 };
+const SK_DEF = { x0: -46, x1: 46, y0: Math.log(100), y1: Math.log(1050) };
+const SK_LIM = { x0: -110, x1: 80, y0: Math.log(50), y1: Math.log(1060), minY: 0.1 };
 const skX = (v, tc, p) => SK.L + (tc + SK.K * Math.log(SK.PB / p) - v.x0) / (v.x1 - v.x0) * SK.PW;
 const skY = (v, p) => SK.T + (Math.log(p) - v.y0) / (v.y1 - v.y0) * SK.PH;
 function barb(x, y, u, v) {                  // wind barb (kt): staff points to where the wind comes from
@@ -1645,9 +1645,32 @@ function barb(x, y, u, v) {                  // wind barb (kt): staff points to 
   if (n >= 5) { if (pos === len) pos -= 4; const [a, b] = at(pos); s += `<line x1="${a}" y1="${b}" x2="${a + px * 4.5}" y2="${b + py * 4.5}" stroke="currentColor" stroke-width="1.3"/>`; }
   return s;
 }
+let skAdi = null;                              // dry adiabats (every 10 K of potential temperature) and moist adiabats (labelled by their 1000 hPa temperature)
+function skAdiabats() {
+  if (skAdi) return skAdi;
+  const dry = [], moist = [];
+  for (let th = 250; th <= 470; th += 10) {
+    const pts = [];
+    for (let p = 1060; p >= 45; p -= 25) pts.push({ p, t: th * Math.pow(p / 1000, SM.Rd / SM.cp) });
+    dry.push(pts);
+  }
+  for (let tc = -20; tc <= 40; tc += 4) {
+    let p = 1000, t = tc + KT0;
+    const pts = [{ p, t }];
+    while (p > 45) {
+      const np = Math.max(45, p - 20), h = np - p, k1 = moistSlope(p, t), k2 = moistSlope(p + h / 2, t + k1 * h / 2),
+        k3 = moistSlope(p + h / 2, t + k2 * h / 2), k4 = moistSlope(np, t + k3 * h);
+      t += h * (k1 + 2 * k2 + 2 * k3 + k4) / 6; p = np;
+      pts.push({ p, t });
+    }
+    moist.push(pts);
+  }
+  skAdi = { dry, moist };
+  return skAdi;
+}
 function skTicks(v) {                         // isobars: the usual ones, every 50 hPa when zoomed in, every 25 hPa closer still
   const span = v.y1 - v.y0, step = span < 0.5 ? 25 : span < 1.0 ? 50 : 0, out = [];
-  if (!step) return [1000, 850, 700, 500, 400, 300, 250, 200, 150, 100];
+  if (!step) return [1000, 925, 850, 700, 500, 400, 300, 250, 200, 150, 100];
   for (let p = 1000; p >= 100; p -= step) out.push(p);
   return out;
 }
@@ -1669,6 +1692,9 @@ function skewTSvg(list, S) {
   s += `<rect x="${SK.L}" y="${top}" width="${SK.PW}" height="${SK.PH}" class="sk-bg"/><g clip-path="url(#sk-clip)">`;
   const stepT = v.x1 - v.x0 < 20 ? 2 : v.x1 - v.x0 < 45 ? 5 : 10;
   for (let tc = -150; tc <= 70; tc += stepT) s += `<line x1="${f(skX(v, tc, 1060))}" y1="${f(skY(v, 1060))}" x2="${f(skX(v, tc, 90))}" y2="${f(skY(v, 90))}" class="${tc === 0 ? "sk-zero" : "sk-iso"}"/>`;
+  const adi = skAdiabats();
+  for (const pts of adi.dry) for (const pl of skPolys(v, pts, "t", 99)) s += `<polyline points="${pl.join(" ")}" class="sk-dry"/>`;
+  for (const pts of adi.moist) for (const pl of skPolys(v, pts, "t", 99)) s += `<polyline points="${pl.join(" ")}" class="sk-moist"/>`;
   const ticks = skTicks(v);
   for (const p of ticks) s += `<line x1="${SK.L}" y1="${f(skY(v, p))}" x2="${SK.L + SK.PW}" y2="${f(skY(v, p))}" class="sk-isobar"/>`;
   // CAPE area (one profile only): where the surface parcel is warmer than the air around it
@@ -2002,6 +2028,7 @@ function sndWire() {                          // the window's buttons
     sndUpdate();
   };
   $("snd-open").onclick = () => sndOpen("stn", null);
+  for (const ev of ["pointerdown", "pointerup"]) $("snd-open").addEventListener(ev, (e) => e.stopPropagation());     // not a tap on the picture
   $("snd-zin").onclick = () => sndZoom(1.4);
   $("snd-zout").onclick = () => sndZoom(1 / 1.4);
   $("snd-up").onclick = () => sndPan(0, -0.3);
