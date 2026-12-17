@@ -1813,6 +1813,7 @@ function sndOpen(mode, pt) {                  // from a click on the picture (mo
   if (!$("snd-dlg").open) $("snd-dlg").showModal();
   sndUpdate();
 }
+const SND_DEFAULT_STN = "47135";
 async function sndStnPrep(S) {                // station list and observation time of the 고층 지점 tab
   const idx = await sondeIndex();
   if (state.snd !== S) return;
@@ -1821,8 +1822,10 @@ async function sndStnPrep(S) {                // station list and observation ti
     .sort((a, b) => idx.stations[a].ko.localeCompare(idx.stations[b].ko, "ko"));
   if (!S.stnList.length) { S.stn = null; S.obsList = []; S.obsTm = null; return; }
   if (!S.stn || !S.stnList.includes(S.stn)) {
-    let best = S.stnList[0], bd = 1e9;
-    if (S.pt) for (const id of S.stnList) {      // the station nearest to the clicked point
+    // vehicle (차량) stations are not always on air: never the default. Opened from the 🎈 button: 47135 (청주).
+    const fixed = S.stnList.filter((id) => !/차량/.test(idx.stations[id].ko));
+    let best = (S.pt ? null : fixed.includes(SND_DEFAULT_STN) ? SND_DEFAULT_STN : null) || (fixed[0] || S.stnList[0]), bd = 1e9;
+    if (S.pt) for (const id of fixed.length ? fixed : S.stnList) {      // the station nearest to the clicked point
       const st = idx.stations[id], d = Math.hypot((st.lon - S.pt.lon) * Math.cos(S.pt.lat * D2R), st.lat - S.pt.lat);
       if (d < bd) { bd = d; best = id; }
     }
@@ -1847,7 +1850,14 @@ function sndRenderHead(S) {                   // title, tabs, station pickers an
     const st = S.idx && S.stn && S.idx.stations[S.stn];
     where = st ? `${st.ko}(${S.stn}) 고층 관측` + (cell ? ` · 모델은 가장 가까운 격자점` : "") : "";
   } else where = cell ? `${cell.lat.toFixed(2)}°N ${cell.lon.toFixed(2)}°E 에서 가장 가까운 격자점` : "";
-  $("snd-sub").textContent = `${fmtKst(valid)} (${fmtUtc(valid)})${where ? " · " + where : ""}`;
+  $("snd-sub").textContent = where;
+  const sv = $("snd-valid");                    // the time over the playback bar, like the time card of the main view
+  sv.textContent = fmtKst(valid);
+  const badge = shiftBadge(valid);
+  if (badge) sv.append(badge);
+  const u = document.createElement("small");
+  u.textContent = ` ${fmtUtc(valid)}`;
+  sv.append(u);
   const v = sndValids(S);
   $("snd-prev").disabled = !v.some((x) => x < S.valid);
   $("snd-next").disabled = !v.some((x) => x > S.valid);
