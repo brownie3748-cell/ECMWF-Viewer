@@ -1403,8 +1403,7 @@ function enableZoom(viewer, layer) {
     const ns = Math.min(5, Math.max(1, s * f));
     x = px - (px - x) * (ns / s); y = py - (py - y) * (ns / s); s = ns; apply();
   };
-  viewer.addEventListener("wheel", (e) => {          // desktop: the wheel scrolls the page; Ctrl + wheel (or a trackpad pinch) zooms
-    if (!(e.ctrlKey || e.metaKey)) return;
+  viewer.addEventListener("wheel", (e) => {          // desktop: the wheel over the picture zooms (the page scrolls on the right side)
     e.preventDefault();
     const r = viewer.getBoundingClientRect();
     zoomAt(e.deltaY < 0 ? 1.2 : 1 / 1.2, e.clientX - r.left, e.clientY - r.top);
