@@ -6,8 +6,6 @@
 // Chart images and index.json live in Cloudflare R2 (public bucket URL); `?data=<url>` overrides it.
 const DATA_BASE = "https://pub-07aea3ace26c452cbe6112df32e49088.r2.dev/";
 const SCHEMA = 2;
-const PLAY_MS = 700;
-const CMP_PLAY_MS = 1000;
 const PREFETCH_PARALLEL = 4;      // background downloads at a time
 const WEEKDAY = ["일", "월", "화", "수", "목", "금", "토"];
 
@@ -1247,18 +1245,7 @@ function move(d) {
 }
 function stop() {
   if (state.timer) { clearInterval(state.timer); state.timer = null; }
-  $("play").textContent = "▶ 재생";
 }
-function togglePlay() {
-  if (state.timer) return stop();
-  $("play").textContent = "⏸ 정지";
-  state.timer = setInterval(() => {
-    if (move(1)) return;
-    if (cmpRunMode()) { const v = currentValid(); setRun(cmpFrames(v)[0], v); } else state.step = stepsFor(run(), state.chart)[0];
-    render();
-  }, PLAY_MS);
-}
-
 // ------------------------------------------------------------------ past-run comparison
 function openCompare() {
   stop();
@@ -1340,18 +1327,6 @@ function cmpRender(fromLoad) {
 }
 function cmpStop() {
   if (state.cmp.timer) { clearInterval(state.cmp.timer); state.cmp.timer = null; }
-  $("cmp-play").textContent = "▶ 재생";
-}
-function cmpPlay() {
-  if (state.cmp.timer) return cmpStop();
-  $("cmp-play").textContent = "⏸ 정지";
-  state.cmp.timer = setInterval(() => {
-    const n = state.cmp.frames.length;
-    if (state.cmp.idx >= n - 1) { cmpStop(); return; }   // stop on the newest run
-    if (!cmpReady(state.cmp.frames[state.cmp.idx]) || !cmpReady(state.cmp.frames[state.cmp.idx + 1])) return;  // wait for images
-    state.cmp.idx += 1;
-    cmpRender();
-  }, CMP_PLAY_MS);
 }
 function closeCompare() { cmpStop(); $("compare-dlg").close(); }
 
@@ -1931,7 +1906,6 @@ function sndRenderHead(S) {                   // title, tabs, station pickers an
   $("snd-next").disabled = !v.some((x) => x > S.valid);
   const sl = $("snd-slider"), at = v.findIndex((x) => x >= S.valid);
   sl.max = String(Math.max(0, v.length - 1)); sl.value = String(at < 0 ? v.length - 1 : at); sl.disabled = v.length < 2;
-  $("snd-play").textContent = S.playing ? "❚❚ 멈춤" : "▶ 재생";
   if (S.mode === "stn") {
     const idx = S.idx || { stations: {}, obs: {} };
     $("snd-stn-sel").innerHTML = S.stnList.map((id) => `<option value="${id}"${id === S.stn ? " selected" : ""}>${idx.stations[id].ko} (${id})</option>`).join("");
@@ -2003,28 +1977,6 @@ async function sndUpdate() {                  // (re)load what the window shows
     + (S.list.some((x) => x.obs) ? `<p class="snd-foot">관측값도 모델과 같은 조건(지상과 925·850·700·500·300·200 hPa)만 골라 계산했어요. 높은 층의 이슬점은 관측이 없을 때가 많아요.</p>` : "") : "";
   sndDraw();
 }
-function sndStopPlay() {
-  const S = state.snd;
-  if (!S || !S.playing) return;
-  S.playing = false;
-  $("snd-play").textContent = "▶ 재생";
-}
-async function sndPlay() {                    // steps through the valid times, waiting for each profile to be drawn
-  const S = state.snd;
-  if (!S) return;
-  if (S.playing) { sndStopPlay(); return; }
-  S.playing = true;
-  $("snd-play").textContent = "❚❚ 멈춤";
-  const v0 = sndValids(S);
-  if (!v0.some((x) => x > S.valid)) { S.valid = v0[0]; if (S.mode === "stn") S.obsTm = (S.obsList || []).find((tm) => tmMs(tm) === S.valid) || S.obsTm; await sndUpdate(); }
-  while (state.snd === S && S.playing) {
-    await new Promise((r) => setTimeout(r, 900));
-    if (state.snd !== S || !S.playing) break;
-    if (!sndValids(S).some((x) => x > S.valid)) break;
-    await sndMove(1);
-  }
-  if (state.snd === S) sndStopPlay();
-}
 function sndMove(d) {
   const S = state.snd;
   if (!S) return;
@@ -2037,13 +1989,11 @@ function sndMove(d) {
 function sndWire() {                          // the window's buttons
   const S = () => state.snd;
   $("snd-close").onclick = () => $("snd-dlg").close();
-  $("snd-prev").onclick = () => { sndStopPlay(); sndMove(-1); };
-  $("snd-next").onclick = () => { sndStopPlay(); sndMove(1); };
-  $("snd-play").onclick = sndPlay;
+  $("snd-prev").onclick = () => { sndMove(-1); };
+  $("snd-next").onclick = () => { sndMove(1); };
   $("snd-slider").oninput = (e) => {
     const s = S();
     if (!s) return;
-    sndStopPlay();
     const v = sndValids(s), nv = v[+e.target.value];
     if (nv == null || nv === s.valid) return;
     s.valid = nv;
@@ -2060,7 +2010,6 @@ function sndWire() {                          // the window's buttons
   $("snd-tabs").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-mode]"), s = S();
     if (!b || !s || b.dataset.mode === s.mode) return;
-    sndStopPlay();
     if (s.mode === "pt") s.ptValid = s.valid;
     s.mode = b.dataset.mode;
     if (s.mode === "pt" && s.ptValid != null) s.valid = s.ptValid;
@@ -2069,7 +2018,6 @@ function sndWire() {                          // the window's buttons
   $("snd-series").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-tog]"), s = S();
     if (!b || !s) return;
-    sndStopPlay();
     const id = b.dataset.tog, key = id === "obs" ? "obsOn" : null, now = key ? s.obsOn : s.on[id];
     if (key) s.obsOn = !now; else s.on[id] = !now;
     sndUpdate();
@@ -2077,14 +2025,13 @@ function sndWire() {                          // the window's buttons
   $("snd-series").addEventListener("change", (e) => {
     const sel = e.target.closest("select[data-run]"), s = S();
     if (!sel || !s) return;
-    sndStopPlay();
     s.run[sel.dataset.run] = sel.value;
     sndUpdate();
   });
-  $("snd-stn-sel").onchange = (e) => { const s = S(); if (s) { sndStopPlay(); s.stn = e.target.value; s.obsTm = null; sndUpdate(); } };
-  $("snd-obs-sel").onchange = (e) => { const s = S(); if (s) { sndStopPlay(); s.obsTm = e.target.value; s.valid = tmMs(s.obsTm); sndUpdate(); } };
+  $("snd-stn-sel").onchange = (e) => { const s = S(); if (s) { s.stn = e.target.value; s.obsTm = null; sndUpdate(); } };
+  $("snd-obs-sel").onchange = (e) => { const s = S(); if (s) { s.obsTm = e.target.value; s.valid = tmMs(s.obsTm); sndUpdate(); } };
   sndGestures($("snd-chart"));
-  $("snd-dlg").addEventListener("close", () => { sndStopPlay(); state.snd = null; snd.lon = snd.lat = null; sndRefresh(); });
+  $("snd-dlg").addEventListener("close", () => { state.snd = null; snd.lon = snd.lat = null; sndRefresh(); });
 }
 function toast(msg) {
   const t = $("toast");
@@ -2244,7 +2191,6 @@ function wire() {
   document.querySelectorAll("#main-tabs button").forEach((b) => { b.onclick = () => { if (!b.disabled) selectMain(b.dataset.main); }; });
   $("prev").onclick = () => { stop(); move(-1); };
   $("next").onclick = () => { stop(); move(1); };
-  $("play").onclick = togglePlay;
   $("slider").oninput = (e) => {
     stop();
     if (cmpRunMode()) { const v = currentValid(); setRun(cmpFrames(v)[+e.target.value], v); } else state.step = stepsFor(run(), state.chart)[+e.target.value];
@@ -2258,7 +2204,6 @@ function wire() {
   $("cmp-prev").onclick = () => { cmpStop(); state.cmp.idx -= 1; cmpRender(); };
   $("cmp-next").onclick = () => { cmpStop(); state.cmp.idx += 1; cmpRender(); };
   $("cmp-slider").oninput = (e) => { cmpStop(); state.cmp.idx = +e.target.value; cmpRender(); };
-  $("cmp-play").onclick = () => { if (!state.cmp.timer && state.cmp.idx >= state.cmp.frames.length - 1) state.cmp.idx = 0; cmpPlay(); };
   $("compare-dlg").addEventListener("close", cmpStop);
   state.resetZoom = enableZoom($("viewer"), $("zoom"), onPictureTap);
   enableZoom(document.querySelector("#compare-dlg .viewer"), $("cmp-zoom"));
