@@ -337,13 +337,10 @@ dialog.snd { max-width: 1040px; }
 .snd-empty { padding: 60px 16px; text-align: center; color: #555; line-height: 1.5; }
 .snd-tools { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
 .snd-tools .btn { padding: 6px 10px; min-width: 38px; }
-.snd-chk { display: inline-flex; align-items: center; gap: 4px; font-size: .85rem; margin-left: auto; }
-.snd-tip { color: var(--muted); font-size: .8rem; margin-top: 4px; }
 .sk-bg { fill: #fff; stroke: #888; }
 .sk-iso { stroke: #d8d8d8; stroke-width: .7; }
 .sk-dry { fill: none; stroke: #c8864b; stroke-width: .8; opacity: .55; }
 .sk-moist { fill: none; stroke: #3f9b63; stroke-width: .9; stroke-dasharray: 5 3; opacity: .6; }
-.lg-dry { color: #b0702f; font-weight: 700; } .lg-moist { color: #2f8a55; font-weight: 700; }
 .sk-zero { stroke: #6aa7e6; stroke-width: 1.1; }
 .sk-isobar { stroke: #bbb; stroke-width: .8; }
 .sk-line { fill: none; stroke-width: 2.4; stroke-linejoin: round; }
@@ -390,8 +387,6 @@ dialog.snd { max-width: 1040px; }
   .snd-tools { gap: 4px; }
   .snd-tools .btn { padding: 4px 8px; min-width: 30px; font-size: .8rem; border-radius: 8px; }
   #snd-zin, #snd-zout { font-size: 1rem; }
-  .snd-chk { font-size: .75rem; }
-  .snd-tip { font-size: .72rem; }
   .snd-bar .btn { padding: 4px 10px; min-width: 34px; font-size: .85rem; border-radius: 10px; }
   .snd-sum { padding: 6px 10px; font-size: .85rem; }
   .snd-val { font-size: .8rem; }

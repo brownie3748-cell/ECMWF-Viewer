@@ -1947,7 +1947,6 @@ function sndRenderHead(S) {                   // title, tabs, station pickers an
   }).join("");
   if (S.mode === "stn") h += `<div class="snd-ser${S.obsOn ? " on" : ""}"><button type="button" class="snd-tog" data-tog="obs" aria-pressed="${S.obsOn}"><i style="background:${SND_OBS.t}"></i><i style="background:${SND_OBS.td}"></i>관측</button></div>`;
   $("snd-series").innerHTML = h;
-  $("snd-parcel").checked = S.parcel;
 }
 async function sndUpdate() {                  // (re)load what the window shows
   const S = state.snd;
@@ -2034,7 +2033,6 @@ function sndWire() {                          // the window's buttons
   $("snd-up").onclick = () => sndPan(0, -0.3);
   $("snd-down").onclick = () => sndPan(0, 0.3);
   $("snd-reset").onclick = () => { if (S()) { Object.assign(S().view, SK_DEF); sndDraw(); } };
-  $("snd-parcel").onchange = (e) => { if (S()) { S().parcel = e.target.checked; sndDraw(); } };
   $("snd-tabs").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-mode]"), s = S();
     if (!b || !s || b.dataset.mode === s.mode) return;
