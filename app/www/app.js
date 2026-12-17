@@ -1745,19 +1745,19 @@ const rateLi = (v) => (v >= 0 ? 0 : v > -3 ? 1 : v > -6 ? 2 : 3);
 const rateSsi = (v) => (v > 3 ? 0 : v > 0 ? 1 : v > -3 ? 2 : 3);
 const rateK = (v) => (v < 20 ? 0 : v < 30 ? 1 : v < 35 ? 2 : 3);
 const rateTt = (v) => (v < 44 ? 0 : v < 50 ? 1 : v < 55 ? 2 : 3);
-const SND_ROWS = [                            // id, name, note (the value and its colour come from the analysis)
-  ["cape", "CAPE (지상 공기)", "지면의 공기가 떠올랐을 때 받는 상승 에너지. 클수록 소나기·뇌우가 크게 자랄 수 있어요."],
-  ["mu", "CAPE (가장 불안정한 층)", "925·850 hPa 공기까지 후보로 본 가장 큰 값."],
-  ["cin", "CIN (뚜껑)", "공기가 떠오르기 전에 넘어야 하는 장벽. 절댓값이 크면 소나기가 잘 안 생겨요."],
-  ["li", "LI (상승지수)", "500 hPa에서 (주변 기온 − 떠오른 공기 기온). 음수일수록 불안정해요."],
-  ["ssi", "SSI (쇼월터)", "850 hPa 공기를 500 hPa까지 올렸을 때의 같은 비교."],
-  ["k", "K 지수", "아래층 습기와 위아래 기온 차로 보는 뇌우 가능성. 클수록 가능성이 높아요."],
-  ["tt", "TT (토탈토탈스)", "850·500 hPa 기온과 이슬점으로 보는 불안정. 44 이상이면 뇌우 가능."],
+const SND_ROWS = [                            // id, name (the value and its colour come from the analysis)
+  ["cape", "CAPE"],
+  ["mu", "CAPE 최대층"],
+  ["cin", "CIN"],
+  ["li", "LI"],
+  ["ssi", "SSI"],
+  ["k", "K 지수"],
+  ["tt", "TT"],
 ];
 function sndIndexCells(an) {                  // {id: {text, cls}} of one analysis
   const n0 = (v, d = 0) => v.toFixed(d), out = {};
   out.cape = { text: `${n0(an.cape)} J/kg`, cls: rateCape(an.cape) };
-  out.mu = { text: `${n0(an.mu.cape)} J/kg (${an.mu.name})`, cls: rateCape(an.mu.cape), show: an.mu.cape > an.cape + 50 };
+  out.mu = { text: `${n0(an.mu.cape)} J/kg`, cls: rateCape(an.mu.cape), show: an.mu.cape > an.cape + 50 };
   out.cin = { text: an.cin ? `${n0(an.cin)} J/kg` : "없음", cls: an.cape < 100 || an.cin < -100 ? 0 : an.cin < -25 ? 1 : 2 };
   if (an.li != null) out.li = { text: `${n0(an.li, 1)} °C`, cls: rateLi(an.li) };
   if (an.ssi != null) out.ssi = { text: `${n0(an.ssi, 1)} °C`, cls: rateSsi(an.ssi) };
@@ -1767,11 +1767,12 @@ function sndIndexCells(an) {                  // {id: {text, cls}} of one analys
 }
 function sndExtras(pr, an) {
   const out = [];
-  out.push(["구름 바닥(LCL, 지면 위)", `약 ${Math.round(an.lclAgl / 10) * 10} m`]);
-  if (an.frz) out.push(["0 °C 층 높이(해발)", an.frz.ground ? "지면 ≤ 0 °C" : `약 ${Math.round(an.frz.gpm / 10) * 10} m`]);
-  if (an.lapse != null) out.push(["850–500 hPa 기온감률", `${an.lapse.toFixed(1)} °C/km`]);
-  if (an.shear != null) out.push(["바람 차 (지상~500 hPa)", `${an.shear.toFixed(0)} m/s`]);
-  if (an.zsfc != null) out.push(["지면 높이 · 기압", `${Math.round(an.zsfc)} m · ${pr.sp.toFixed(0)} hPa`]);
+  out.push(["구름 바닥(LCL)", `약 ${Math.round(an.lclAgl / 10) * 10} m`]);
+  if (an.frz) out.push(["0 °C 층 높이", an.frz.ground ? "지면 이하" : `약 ${Math.round(an.frz.gpm / 10) * 10} m`]);
+  if (an.lapse != null) out.push(["기온감률 850–500", `${an.lapse.toFixed(1)} °C/km`]);
+  if (an.shear != null) out.push(["바람 차 지상–500", `${an.shear.toFixed(0)} m/s`]);
+  if (an.zsfc != null) out.push(["지면 높이", `${Math.round(an.zsfc)} m`]);
+  out.push(["지면 기압", `${pr.sp.toFixed(0)} hPa`]);
   return out;
 }
 function sndSummary(an) {
@@ -1782,13 +1783,13 @@ function sndSummary(an) {
     "매우 불안정해요. 강한 소나기·뇌우가 생길 수 있는 환경이에요."][lv];
   return { lv, txt };
 }
-const SND_EX = ["구름 바닥(LCL, 지면 위)", "0 °C 층 높이", "850–500 hPa 기온감률", "바람 차 (지상~500 hPa)", "지면 높이 · 기압"];
+const SND_EX = ["구름 바닥(LCL)", "0 °C 층 높이", "기온감률 850–500", "바람 차 지상–500", "지면 높이", "지면 기압"];
 function sndTable(all) {                      // one column per switched-on profile (also one without data), every row always there: the layout never jumps
   const cells = all.map((sr) => (sr.err ? {} : sndIndexCells(sr.an))), ex = all.map((sr) => (sr.err ? {} : Object.fromEntries(sndExtras(sr.pr, sr.an))));
   const col = (sr) => (sr.obs ? "var(--ink)" : sr.tcol);
   let h = `<div class="snd-tbl" style="--n:${all.length}"><div class="snd-row snd-head"><div></div>${all.map((sr) => `<div class="snd-colh" style="color:${col(sr)}">${sr.name}</div>`).join("")}</div>`;
-  for (const [id, name, note] of SND_ROWS) {
-    h += `<div class="snd-row"><div class="snd-name">${name}</div>${cells.map((c) => (c[id] ? `<div class="snd-val c${c[id].cls}">${c[id].text}</div>` : `<div class="snd-val">–</div>`)).join("")}<div class="snd-note">${note}</div></div>`;
+  for (const [id, name] of SND_ROWS) {
+    h += `<div class="snd-row"><div class="snd-name">${name}</div>${cells.map((c) => (c[id] ? `<div class="snd-val c${c[id].cls}">${c[id].text}</div>` : `<div class="snd-val">–</div>`)).join("")}</div>`;
   }
   h += `<div class="snd-row snd-xhead"><div class="snd-name">그 밖의 값</div></div>`;
   for (const k of SND_EX) h += `<div class="snd-row snd-ex"><div>${k}</div>${ex.map((e) => `<div class="snd-xv">${e[k] ?? "–"}</div>`).join("")}</div>`;
@@ -1858,7 +1859,7 @@ function sndRenderHead(S) {                   // title, tabs, station pickers an
     $("snd-stn-sel").innerHTML = S.stnList.map((id) => `<option value="${id}"${id === S.stn ? " selected" : ""}>${idx.stations[id].ko} (${id})</option>`).join("");
     $("snd-obs-sel").innerHTML = (S.obsList || []).map((tm) => { const d = new Date(tmMs(tm)); return `<option value="${tm}"${tm === S.obsTm ? " selected" : ""}>${fmtKst(d)} · ${fmtUtc(d)}</option>`; }).join("");
     $("snd-stn-sel").disabled = $("snd-obs-sel").disabled = !S.stnList.length;
-    $("snd-stn-msg").textContent = S.stnList.length ? "" : "고층 관측 자료가 아직 없어요. 관측은 하루 두세 번(09·21시 중심), 관측 후 약 1시간 뒤부터 올라와요.";
+    $("snd-stn-msg").textContent = S.stnList.length ? "" : "고층 관측 자료가 아직 없어요.";
   }
   let h = SND_MODELS.map((sm) => {
     const res = S.res[sm.id], on = S.on[sm.id];
@@ -1922,8 +1923,7 @@ async function sndUpdate() {                  // (re)load what the window shows
     const m = sr.err ? null : sndSummary(sr.an);
     return `<div class="snd-sum ${m ? "c" + m.lv : "cx"}"><b style="color:${col(sr)}">${sr.name}</b> ${m ? m.txt : sr.err}</div>`;
   }).join("");
-  $("snd-idx").innerHTML = out.length ? sndTable(out)
-    + (S.list.some((x) => x.obs) ? `<p class="snd-foot">관측값도 모델과 같은 조건(지상과 925·850·700·500·300·200 hPa)만 골라 계산했어요. 높은 층의 이슬점은 관측이 없을 때가 많아요.</p>` : "") : "";
+  $("snd-idx").innerHTML = out.length ? sndTable(out) : "";
   sndDraw();
 }
 function sndMove(d) {

@@ -353,18 +353,17 @@ dialog.snd { max-width: 1040px; }
 .snd-sum.cx { color: var(--muted); font-weight: 400; }
 .snd-sum.c1 { background: #fff3c4; color: #5a4600; } .snd-sum.c2 { background: #ffd9b0; color: #6b3200; } .snd-sum.c3 { background: #ffc2c2; color: #7a0000; }
 .snd-warn { padding: 6px 12px; margin-bottom: 6px; border-radius: var(--radius); background: var(--soft); color: var(--muted); font-size: .9rem; }
-.snd-row { display: grid; grid-template-columns: minmax(0, 1fr) repeat(var(--n, 1), minmax(5.4em, auto)); gap: 0 8px; padding: 7px 2px; border-bottom: 1px solid var(--line); align-items: center; }
+.snd-row { display: grid; grid-template-columns: minmax(0, 1fr) repeat(var(--n, 1), minmax(4.6em, auto)); gap: 0 6px; padding: 6px 2px; border-bottom: 1px solid var(--line); align-items: center; }
 .snd-head { border-bottom-width: 2px; padding: 4px 2px; }
 .snd-colh { font-weight: 800; text-align: center; }
-.snd-name { font-weight: 700; } .snd-val { font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; padding: 1px 6px; border-radius: 8px; font-size: .92rem; }
+.snd-name { font-weight: 700; white-space: nowrap; }
+.snd-val { font-weight: 700; text-align: center; font-variant-numeric: tabular-nums; padding: 1px 4px; border-radius: 8px; font-size: .92rem; white-space: nowrap; line-height: 1.5; min-height: 1.5em; }   /* fixed one-line cells: no jumps while stepping */
 .snd-val.c0 { background: #dff3e4; color: #0b5a22; } .snd-val.c1 { background: #fff3c4; color: #5a4600; }
 .snd-val.c2 { background: #ffd9b0; color: #6b3200; } .snd-val.c3 { background: #ffc2c2; color: #7a0000; }
-.snd-note { grid-column: 1 / -1; color: var(--muted); font-size: .82rem; line-height: 1.4; }
 .snd-xhead { border-bottom: 0; padding-bottom: 0; margin-top: 6px; }
 .snd-ex { font-size: .9rem; padding: 3px 2px; border-bottom: 0; }
-.snd-ex > :first-child { color: var(--muted); }
-.snd-xv { text-align: center; font-weight: 700; font-size: .8rem; white-space: nowrap; }
-.snd-foot { color: var(--muted); font-size: .82rem; line-height: 1.45; margin: 8px 0 0; }
+.snd-ex > :first-child { color: var(--muted); white-space: nowrap; }
+.snd-xv { text-align: center; font-weight: 700; font-size: .8rem; white-space: nowrap; line-height: 1.5; min-height: 1.5em; }
 .snd-controls { margin: 10px 0 4px; }
 .snd-help { margin-top: 6px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 0 12px; }
 .snd-help summary { padding: 10px 0; font-weight: 600; cursor: pointer; }
@@ -389,9 +388,10 @@ dialog.snd { max-width: 1040px; }
   #snd-zin, #snd-zout { font-size: 1rem; }
   .snd-bar .btn { padding: 4px 10px; min-width: 34px; font-size: .85rem; border-radius: 10px; }
   .snd-sum { padding: 6px 10px; font-size: .85rem; }
-  .snd-val { font-size: .8rem; }
+  .snd-val { font-size: .78rem; padding: 1px 2px; }
+  .snd-xv { font-size: .74rem; }
+  .snd-ex { font-size: .8rem; }
   .snd-name { font-size: .88rem; }
-  .snd-note { font-size: .74rem; }
   .snd-help summary { font-size: .88rem; padding: 8px 0; }
   .snd-help p { font-size: .82rem; }
 }
