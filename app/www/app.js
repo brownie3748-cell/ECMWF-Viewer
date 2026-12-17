@@ -1641,6 +1641,10 @@ function sndValids(S) {                        // valid times (UTC ms, ascending
     const p = S.res[sm.id].pick;
     if (S.on[sm.id] && p) for (const h of p.r.steps) set.add(tmMs(p.r.run) + h * 3600e3);
   }
+  if (!set.size) for (const sm of SND_MODELS) {          // everything is switched off: keep the time buttons working
+    const p = S.res[sm.id].pick;
+    if (p) for (const h of p.r.steps) set.add(tmMs(p.r.run) + h * 3600e3);
+  }
   if (!set.size) return [S.valid];
   return [...set].sort((a, b) => a - b);
 }
@@ -1926,7 +1930,7 @@ function sndRenderHead(S) {                   // title, tabs, station pickers an
   let h = SND_MODELS.map((sm) => {
     const res = S.res[sm.id], on = S.on[sm.id];
     const opts = res.runs.length
-      ? res.runs.map((x) => `<option value="${x.r.run}"${res.pick && x.r.run === res.pick.r.run ? " selected" : ""}>${runShort(x.r.run)} 런 · +${x.step}h</option>`).join("")
+      ? res.runs.map((x) => `<option value="${x.r.run}"${res.pick && x.r.run === res.pick.r.run ? " selected" : ""}>${runShort(x.r.run)} · +${x.step}h</option>`).join("")
       : `<option>이 시각 자료 없음</option>`;
     return `<div class="snd-ser${on ? " on" : ""}"><button type="button" class="snd-tog" data-tog="${sm.id}" aria-pressed="${on}"><i style="background:${sm.t}"></i><i style="background:${sm.td}"></i>${sm.name}</button>`
       + `<select data-run="${sm.id}" aria-label="${sm.name} 발표 런"${on && res.runs.length ? "" : " disabled"}>${opts}</select></div>`;
@@ -1976,7 +1980,7 @@ async function sndUpdate() {                  // (re)load what the window shows
   const out = await Promise.all(jobs);
   if (state.snd !== S || seq !== S.seq) return;
   S.list = out.filter((x) => !x.err);
-  S.empty = out.filter((x) => x.err).map((x) => x.err).join(" · ") || "켜진 자료가 없어요.";
+  S.empty = out.filter((x) => x.err).map((x) => x.err).join(" · ") || "켜진 자료가 없어요. 위의 버튼을 눌러 켜 보세요.";
   $("snd-body").classList.remove("busy");
   const errs = out.filter((x) => x.err).map((x) => x.err);
   $("snd-sum").innerHTML = S.list.map((sr) => {
@@ -2020,8 +2024,6 @@ function sndWire() {                          // the window's buttons
     const b = e.target.closest("button[data-tog]"), s = S();
     if (!b || !s) return;
     const id = b.dataset.tog, key = id === "obs" ? "obsOn" : null, now = key ? s.obsOn : s.on[id];
-    const active = SND_MODELS.filter((m) => s.on[m.id]).length + (s.mode === "stn" && s.obsOn ? 1 : 0);
-    if (now && active <= 1) { toast("하나는 켜 두어야 해요."); return; }
     if (key) s.obsOn = !now; else s.on[id] = !now;
     sndUpdate();
   });

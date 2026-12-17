@@ -308,6 +308,8 @@ dialog.snd { max-width: 1040px; }
 .snd-ser { display: flex; align-items: center; gap: 4px; padding: 3px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); opacity: .6; }
 .snd-ser.on { opacity: 1; border-color: var(--ink); }
 .snd-tog { display: inline-flex; align-items: center; gap: 4px; padding: 5px 8px; border: 0; border-radius: 999px; background: var(--soft); color: var(--ink); font-weight: 700; cursor: pointer; }
+.snd-tog::before { content: "○"; font-weight: 400; }
+.snd-tog[aria-pressed="true"]::before { content: "✓"; }
 .snd-tog i { width: 14px; height: 6px; border-radius: 3px; display: inline-block; }
 .snd-ser select { border: 0; padding: 4px 4px; font-size: .8rem; max-width: 11em; }
 #snd-zin, #snd-zout { font-size: 1.25rem; line-height: 1; }
@@ -350,5 +352,30 @@ dialog.snd { max-width: 1040px; }
 .snd-help { margin-top: 6px; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 0 12px; }
 .snd-help summary { padding: 10px 0; font-weight: 600; cursor: pointer; }
 .snd-help p { margin: 0 0 10px; font-size: .9rem; line-height: 1.55; }
-@media (max-width: 760px) { .snd-body { grid-template-columns: 1fr; } }
+@media (max-width: 760px) {
+  .snd-body { grid-template-columns: 1fr; }
+  dialog.snd .sheet-title { font-size: 1rem; }
+  dialog.snd .sheet-sub { font-size: .8rem; line-height: 1.3; }
+  .snd-tabs { margin-bottom: 6px; }
+  .snd-tabs button { padding: 5px 8px; font-size: .85rem; }
+  .snd-stn { gap: 6px 8px; margin-bottom: 6px; }
+  .snd-stn label { font-size: .8rem; gap: 4px; }
+  .snd-stn select { padding: 4px 6px; font-size: .8rem; }
+  .snd-series { gap: 4px; margin-bottom: 6px; }
+  .snd-tog { padding: 3px 7px; font-size: .8rem; }
+  .snd-tog i { width: 10px; height: 5px; }
+  .snd-ser select { font-size: .72rem; padding: 2px; max-width: 8.5em; }
+  .snd-tools { gap: 4px; }
+  .snd-tools .btn { padding: 4px 8px; min-width: 30px; font-size: .8rem; border-radius: 8px; }
+  #snd-zin, #snd-zout { font-size: 1rem; }
+  .snd-chk { font-size: .75rem; }
+  .snd-tip { font-size: .72rem; }
+  .snd-controls .btn { padding: 6px 12px; font-size: .85rem; border-radius: 10px; }
+  .snd-sum { padding: 6px 10px; font-size: .85rem; }
+  .snd-val { font-size: .8rem; }
+  .snd-name { font-size: .88rem; }
+  .snd-note { font-size: .74rem; }
+  .snd-help summary { font-size: .88rem; padding: 8px 0; }
+  .snd-help p { font-size: .82rem; }
+}
 @media (min-width: 1000px) and (hover: hover) { dialog.snd { margin: auto; border-radius: var(--radius); } }

@@ -30,6 +30,13 @@ class Parse(unittest.TestCase):
         self.assertEqual(s["wd"], [None, 295.0, 270.0])
         self.assertEqual(s["ws"], [None, 13.5, 31.0])
 
+    def test_several_stations_in_one_response(self):
+        raw = (HEAD + ROWS + ROWS.replace("47102", "47122").replace("3.2", "9.9")).encode()
+        got = sonde.parse_all(raw)
+        self.assertEqual(sorted(got), ["47102", "47122"])
+        self.assertEqual(got["47122"]["t"][0], 9.9)
+        self.assertEqual(got["47102"]["t"][0], 3.2)
+
     def test_header_only_is_none(self):
         self.assertIsNone(sonde.parse_levels(HEAD.encode()))
 
@@ -52,8 +59,10 @@ class Parse(unittest.TestCase):
 
 
 class FakeHub:
+    """One call per time (stn=0): the rows of every station that has a sonde at that time."""
+
     def __init__(self, have):
-        self.have = have                   # {(stn, tm10): text}
+        self.have = have                   # {tm10: {stn: text}}
         self.calls = 0
         self.asked = []
 
@@ -62,41 +71,74 @@ class FakeHub:
         if url == C["list_url"]:
             return ("47102 124.63 37.97 0 136.0 4 백령도  Baengnyeongdo\n"
                     "47122 127.03 37.09 0 52.0 4 오산  Osan\n").encode("euc-kr")
-        self.asked.append((params["stn"], params["tm"]))
-        text = self.have.get((str(params["stn"]), params["tm"][:10]))
-        return (HEAD + text).encode() if text else HEAD.encode()
+        assert params["stn"] == 0
+        tm = params["tm"][:10]
+        self.asked.append(tm)
+        return (HEAD + "".join(self.have.get(tm, {}).values())).encode()
+
+
+def rows(stn, tm):
+    return ROWS.replace("202612170000", tm + "00").replace("47102", stn)
 
 
 class Run(unittest.TestCase):
-    def test_discover_fetch_then_no_refetch_and_prune(self):
-        now = dt.datetime(2026, 12, 17, 7, 30)
-        have = {("47102", "2026121706"): ROWS.replace("202612170000", "202612170600"),
-                ("47102", "2026121700"): ROWS}
+    def test_bulk_fetch_polling_and_prune(self):
+        # 47102 and 47122 launch at 00Z and 12Z; nobody at 06Z / 18Z
+        have = {}
+        for d in ("20261215", "20261216", "20261217"):
+            for h in ("00", "12"):
+                have[d + h] = {s: rows(s, d + h) for s in ("47102", "47122")}
         with tempfile.TemporaryDirectory() as t:
             st = store_mod.LocalStore(CFG, pathlib.Path(t))
-            hub = FakeHub(have)
-            sonde.run(CFG, st, now=now, hub=hub)
+            per_day, now = {}, dt.datetime(2026, 12, 15, 1, 5)
+            while now < dt.datetime(2026, 12, 18, 0, 0):
+                hub = FakeHub(have)
+                sonde.run(CFG, st, now=now, hub=hub)
+                per_day[now.day] = per_day.get(now.day, 0) + hub.calls
+                now += dt.timedelta(minutes=30)
             idx = st.get_json("sonde/index.json")
-            self.assertEqual(idx["obs"], {"47102": ["2026121706", "2026121700"]})
-            self.assertEqual(list(idx["stations"]), ["47102"])                # Osan has no data: not listed
-            one = st.get_json("sonde/47102/2026121706.json")
+            self.assertEqual(sorted(idx["obs"]), ["47102", "47122"])
+            self.assertEqual(idx["obs"]["47102"][:2], ["2026121712", "2026121700"])
+            self.assertEqual(idx["stations"]["47102"]["ko"], "백령도")
+            one = st.get_json("sonde/47102/2026121712.json")
             self.assertEqual(one["p"], [1000.0, 850.0, 500.0])
-            # the next run backfills the older cycles of the stations with data (once), never the finished ones
-            hub2 = FakeHub(have)
-            sonde.run(CFG, st, now=now + dt.timedelta(minutes=30), hub=hub2)
-            self.assertEqual({a[0] for a in hub2.asked}, {"47102"})
-            self.assertTrue(all(a[1][:10] < "2026121700" for a in hub2.asked))
-            hub2 = FakeHub(have)
-            sonde.run(CFG, st, now=now + dt.timedelta(minutes=60), hub=hub2)
-            self.assertEqual(hub2.asked, [])
-            # a new cycle: only 47102 is asked
-            hub3 = FakeHub(have)
-            sonde.run(CFG, st, now=dt.datetime(2026, 12, 17, 13, 5), hub=hub3)
-            self.assertEqual({a[0] for a in hub3.asked}, {"47102"})
-            # old files go
-            hub4 = FakeHub({})
-            sonde.run(CFG, st, now=dt.datetime(2026, 12, 23, 12, 5), hub=hub4)
-            self.assertFalse((pathlib.Path(t) / "sonde/47102/2026121706.json").exists())
+            # about a dozen calls a day, not hundreds (the 15th is the start: it also looks back over the earlier times)
+            self.assertLessEqual(per_day[16], 20)
+            self.assertLessEqual(per_day[17], 20)
+
+    def test_complete_time_is_not_asked_again(self):
+        have = {"2026121700": {s: rows(s, "2026121700") for s in ("47102", "47122")}}
+        with tempfile.TemporaryDirectory() as t:
+            st = store_mod.LocalStore(CFG, pathlib.Path(t))
+            asked = []
+            for hh, mm in ((1, 30), (2, 0), (2, 30), (3, 0)):
+                hub = FakeHub(have)
+                sonde.run(CFG, st, now=dt.datetime(2026, 12, 17, hh, mm), hub=hub)
+                asked.append(hub.asked.count("2026121700"))
+            # asked every run until an answer 2.5 h after the time brought nothing new, then never again
+            self.assertEqual(asked, [1, 1, 1, 0])
+            # a station that arrives late is picked up, then the time is done again
+            have["2026121700"]["47122"] = ""
+            st2 = store_mod.LocalStore(CFG, pathlib.Path(t) / "b")
+            asked = []
+            for i, (hh, mm) in enumerate(((1, 30), (2, 0), (2, 30), (3, 0), (3, 30))):
+                if i == 2:
+                    have["2026121700"]["47122"] = rows("47122", "2026121700")
+                hub = FakeHub(have)
+                sonde.run(CFG, st2, now=dt.datetime(2026, 12, 17, hh, mm), hub=hub)
+                asked.append(hub.asked.count("2026121700"))
+            self.assertEqual(asked, [1, 1, 1, 1, 0])
+            self.assertEqual(sorted(st2.get_json("sonde/index.json")["obs"]), ["47102", "47122"])
+
+    def test_old_files_go(self):
+        have = {"2026121700": {"47102": rows("47102", "2026121700")}}
+        with tempfile.TemporaryDirectory() as t:
+            st = store_mod.LocalStore(CFG, pathlib.Path(t))
+            sonde.run(CFG, st, now=dt.datetime(2026, 12, 17, 2, 0), hub=FakeHub(have))
+            self.assertTrue((pathlib.Path(t) / "sonde/47102/2026121700.json").exists())
+            sonde.run(CFG, st, now=dt.datetime(2026, 12, 23, 12, 5), hub=FakeHub({}))
+            self.assertFalse((pathlib.Path(t) / "sonde/47102/2026121700.json").exists())
+            self.assertEqual(st.get_json("sonde/index.json")["obs"], {})
 
 
 if __name__ == "__main__":

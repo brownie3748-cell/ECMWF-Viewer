@@ -358,18 +358,22 @@ jump_flag_gpm = 40.0            # M4: flag H changes larger than this between co
 
 [sonde]
 # Radiosonde observations for the skew-T window's 고층 지점 tab (owner 2026-12-17; render/sonde.py, sonde.yml).
+# API Hub calls are kept few: stn=0 returns every station in one call (measured 2026-12-17: 61 KB at 00Z), so one call per
+# synoptic time; about 10-15 calls a day in all (estimated, simulated), 4 days of sondes kept in the bucket.
 prefix = "sonde/"
 data_url = "https://apihub.kma.go.kr/api/typ01/url/upp_temp.php"
 list_url = "https://apihub.kma.go.kr/api/typ01/url/stn_inf.php"
-cycles = [0, 6, 12, 18]          # synoptic hours (UTC) looked at; stations without a sonde answer with no rows
-lookback_h = 72
+cycles = [0, 6, 12, 18]          # synoptic hours (UTC) looked at; times nobody launches at answer with a header only
+lookback_h = 72                  # a first run (or one after an outage) looks back this far, one call per time
 min_age_min = 60                 # a sonde is looked for from one hour after its time
-retry_recent_h = 8               # an empty answer is retried for this long, then remembered as "no sonde"
-rediscover_h = 24                # all listed stations are probed again this often
+settle_h = 2.5                   # a time with data is asked every run until an answer this old brought nothing new
+poll_h = 4                       # an incomplete time (fewer stations than on earlier days) is asked again for this long
+empty_tries = 2                  # a time with no sonde at all (06 / 18Z) is asked this many times
+rediscover_h = 168               # the station list is fetched again this often (or when an unknown station shows up)
 keep_days = 4
 timeout_s = 30
 retries = 3
-max_calls = 150                  # per run (measured 2026-12-17: ~7 KB per call)
+max_calls = 20                   # per run, a safety cap
 
 [sounding]
 # Click-a-point sounding (owner 2026-12-17): per rendered step a profile file of the box below (render/sounding.py); the
