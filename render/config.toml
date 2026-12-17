@@ -352,7 +352,7 @@ secondary_window_deg = 2.5      # no centre with the 5 deg window: look for a se
 edge_exclude_deg = 2.0          # drop candidates this close to the box edge
 line_color = "#e00000"
 line_width = 2.0
-run_hours = [0, 12]             # draw the line only for these run hours (06/18Z: no line, decided 2026-11-14)
+run_hours = [0, 6, 12, 18]         # draw the line for these run hours (owner 2026-12-17: all four; was 00/12Z only since 2026-11-14)
 jump_flag_deg = 10.0            # M4: centre moves larger than this are reported (informational only)
 jump_flag_gpm = 40.0            # M4: flag H changes larger than this between consecutive 00/12Z runs
 
