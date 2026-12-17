@@ -23,6 +23,7 @@ def fields():
         F.data[("t", lev)], F.data[("gh", lev)] = full(t), full(gh)
         F.data[("u", lev)], F.data[("v", lev)] = full(10.0 + lev / 100), full(-1.0)
     F.data[("q", 925)], F.data[("q", 850)] = full(0.004), full(0.003)
+    F.data[("q", 500)], F.data[("q", 300)], F.data[("q", 200)] = full(0.0005), full(0.00004), full(0.000005)
     F.data[("r", 700)] = full(40.0)
     return F
 
@@ -31,9 +32,9 @@ class Profiles(unittest.TestCase):
     def test_layout_and_enabled(self):
         names = sounding.layout(CFG)
         self.assertEqual(names[:5], ["t2", "td2", "u10", "v10", "sp"])
-        self.assertEqual(len(names), 32)
+        self.assertEqual(len(names), 35)
         self.assertIn("td700", names)
-        self.assertNotIn("td500", names)
+        self.assertIn("td200", names)                       # dew point up to 200 hPa (q downloaded at 500/300/200)
         self.assertTrue(sounding.enabled(config.for_model(CFG, "ifs")))
         self.assertTrue(sounding.enabled(config.for_model(CFG, "aifs")))
         self.assertFalse(sounding.enabled(config.for_model(CFG, "kimr")))
@@ -48,7 +49,7 @@ class Profiles(unittest.TestCase):
         blob = sounding.build(cfg, fields())
         a = sounding.decode(blob)
         names = sounding.layout(cfg)
-        self.assertEqual(a.shape, (32, 33, 37))               # 32-40 N, 123-132 E at 0.25 deg
+        self.assertEqual(a.shape, (35, 33, 37))               # 32-40 N, 123-132 E at 0.25 deg
         sc = sounding.SCALE
 
         def v(n):
@@ -58,6 +59,8 @@ class Profiles(unittest.TestCase):
         self.assertAlmostEqual(v("gh500"), 5500.0, delta=0.5)
         self.assertAlmostEqual(v("u850"), 18.5, delta=0.01)
         self.assertAlmostEqual(v("td925"), 272.7, delta=0.3)   # q = 4 g/kg at 925 hPa
+        self.assertAlmostEqual(v("td500") - 273.15, -32.6, delta=0.6)   # q = 0.5 g/kg at 500 hPa
+        self.assertLess(v("td200"), v("td300"))                 # drier aloft
         self.assertLess(v("td700"), 262.0)                    # dew point below the temperature
         self.assertLess(len(blob), 12000)                     # smooth fields compress well (real fields: ~40 KB, measured)
 
@@ -88,7 +91,7 @@ class AppGeometry(unittest.TestCase):
         m = site.manifest(CFG, {})
         s = m["sounding"]
         self.assertEqual(s["box"], [123.0, 132.0, 32.0, 40.0])
-        self.assertEqual(len(s["vars"]), 32)
+        self.assertEqual(len(s["vars"]), 35)
         self.assertEqual(set(s["maps"]), {"default", "wide"})
         self.assertEqual(site.run_entry({"run": "2026121700", "steps": [0], "wpsh": None, "snd": 1})["snd"], 1)
         res = [{"step": 0, "images": 1, "bytes": 1, "wpsh": None, "snd": 100, "charts": []}]

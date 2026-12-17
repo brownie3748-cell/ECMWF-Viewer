@@ -19,7 +19,7 @@ accum_params = ["tp", "sf"]     # fetched for the start of an accumulation windo
 # Region read from the global grid (with margin around all domains), deg.
 read_region = { lat_min = 0.0, lat_max = 60.0, lon_min = 90.0, lon_max = 190.0 }
 
-# Fields fetched per published step (33 fields total).
+# Fields fetched per published step (39 fields total).
 [[data.groups]]
 levtype = "pl"
 levelist = [1000]
@@ -42,7 +42,7 @@ param = ["gh", "t", "u", "v", "r"]
 [[data.groups]]
 levtype = "pl"
 levelist = [500, 300, 200]
-param = ["gh", "t", "u", "v"]
+param = ["gh", "t", "u", "v", "q"]   # q: dew point of the sounding up to 200 hPa (owner 2026-12-17)
 
 [domains.default]
 # Lambert conformal map identical to the KIM regional grid (LoV 126E, standard parallels 30/60N, sphere
@@ -377,7 +377,7 @@ max_calls = 150                  # per run (measured 2026-12-17: ~7 KB per call)
 models = ["ifs", "aifs"]
 box = { lon_min = 123.0, lon_max = 132.0, lat_min = 32.0, lat_max = 40.0 }   # dotted frame on the maps
 levels = [925, 850, 700, 500, 300, 200]
-moist_levels = [925, 850, 700]  # dew point only where q / r is downloaded
+moist_levels = [925, 850, 700, 500, 300, 200]  # dew point where q (or r at 700) is downloaded
 
 [site]
 retention_runs = 12             # newest complete runs kept on the published site (3 days)
@@ -524,7 +524,7 @@ param = ["gh", "t", "u", "v", "q"]   # AIFS has no r: 700 hPa RH is derived from
 [[models.override.data.groups]]
 levtype = "pl"
 levelist = [500, 300, 200]
-param = ["gh", "t", "u", "v"]
+param = ["gh", "t", "u", "v", "q"]   # q: dew point of the sounding up to 200 hPa (owner 2026-12-17)
 [models.override.style]
 model_label = "ECMWF AIFS Single 0.25deg"
 credit = "Adapted from 'ECMWF AIFS Single Forecast Data' by ECMWF, CC BY 4.0 (https://data.ecmwf.int/forecasts/). Modified: cropped, derived and rendered."
