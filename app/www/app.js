@@ -1731,11 +1731,11 @@ function skewTSvg(list, S) {
   }
   s += `<text x="${SK.L + SK.PW / 2}" y="${bot + 33}" class="sk-lbl" text-anchor="middle">기온 (°C · 선은 오른쪽으로 기울어 있어요, 아래 눈금 기준)</text>`;
   s += `<text x="${SK.L - 30}" y="${top - 8}" class="sk-lbl">hPa</text><text x="${SK.BX0 - 14}" y="${top - 14}" class="sk-lbl">바람(kt)</text>`;
-  list.forEach((sr, ci) => {                  // wind barbs, one column per profile, thinned to one per 20 px
+  (S.all.length ? S.all : list).forEach((sr, ci) => {     // wind barbs, one column per switched-on profile (kept even without data), thinned to one per 20 px
     const x = SK.BX0 + ci * SK.BDX;
     s += `<text x="${x}" y="${top - 3}" class="sk-lbl" text-anchor="middle" style="fill:${sr.tcol}">${sr.name}</text>`;
     let last = -1e9;
-    for (const q of sr.pts) {
+    for (const q of sr.pts || []) {
       if (q.u == null) continue;
       const y = skY(v, q.p);
       if (y < top + 6 || y > bot - 2 || Math.abs(y - last) < 20) continue;
@@ -1844,8 +1844,8 @@ function sndIndexCells(an) {                  // {id: {text, cls}} of one analys
 }
 function sndExtras(pr, an) {
   const out = [];
-  out.push(["구름 바닥(LCL)", `약 ${Math.round(an.lclAgl / 10) * 10} m (지면 위)`]);
-  if (an.frz) out.push(["0 °C 층 높이", an.frz.ground ? "지면이 이미 0 °C 이하" : `약 ${Math.round(an.frz.gpm / 10) * 10} m (해발)`]);
+  out.push(["구름 바닥(LCL, 지면 위)", `약 ${Math.round(an.lclAgl / 10) * 10} m`]);
+  if (an.frz) out.push(["0 °C 층 높이(해발)", an.frz.ground ? "지면 ≤ 0 °C" : `약 ${Math.round(an.frz.gpm / 10) * 10} m`]);
   if (an.lapse != null) out.push(["850–500 hPa 기온감률", `${an.lapse.toFixed(1)} °C/km`]);
   if (an.shear != null) out.push(["바람 차 (지상~500 hPa)", `${an.shear.toFixed(0)} m/s`]);
   if (an.zsfc != null) out.push(["지면 높이 · 기압", `${Math.round(an.zsfc)} m · ${pr.sp.toFixed(0)} hPa`]);
@@ -1859,18 +1859,16 @@ function sndSummary(an) {
     "매우 불안정해요. 강한 소나기·뇌우가 생길 수 있는 환경이에요."][lv];
   return { lv, txt };
 }
-function sndTable(list) {                     // one column per profile
-  const cells = list.map((sr) => sndIndexCells(sr.an)), ex = list.map((sr) => Object.fromEntries(sndExtras(sr.pr, sr.an)));
-  const head = list.length > 1 ? `<div class="snd-row snd-head"><div></div>${list.map((sr) => `<div class="snd-colh" style="color:${sr.obs ? "var(--ink)" : sr.tcol}">${sr.name}</div>`).join("")}</div>` : "";
-  let h = `<div class="snd-tbl" style="--n:${list.length}">${head}`;
+const SND_EX = ["구름 바닥(LCL, 지면 위)", "0 °C 층 높이", "850–500 hPa 기온감률", "바람 차 (지상~500 hPa)", "지면 높이 · 기압"];
+function sndTable(all) {                      // one column per switched-on profile (also one without data), every row always there: the layout never jumps
+  const cells = all.map((sr) => (sr.err ? {} : sndIndexCells(sr.an))), ex = all.map((sr) => (sr.err ? {} : Object.fromEntries(sndExtras(sr.pr, sr.an))));
+  const col = (sr) => (sr.obs ? "var(--ink)" : sr.tcol);
+  let h = `<div class="snd-tbl" style="--n:${all.length}"><div class="snd-row snd-head"><div></div>${all.map((sr) => `<div class="snd-colh" style="color:${col(sr)}">${sr.name}</div>`).join("")}</div>`;
   for (const [id, name, note] of SND_ROWS) {
-    if (id === "mu" ? !cells.some((c) => c.mu.show) : !cells.some((c) => c[id])) continue;
     h += `<div class="snd-row"><div class="snd-name">${name}</div>${cells.map((c) => (c[id] ? `<div class="snd-val c${c[id].cls}">${c[id].text}</div>` : `<div class="snd-val">–</div>`)).join("")}<div class="snd-note">${note}</div></div>`;
   }
-  const labels = [];
-  for (const e of ex) for (const k of Object.keys(e)) if (!labels.includes(k)) labels.push(k);
   h += `<div class="snd-row snd-xhead"><div class="snd-name">그 밖의 값</div></div>`;
-  for (const k of labels) h += `<div class="snd-row snd-ex"><div>${k}</div>${ex.map((e) => `<div class="snd-xv">${e[k] ?? "–"}</div>`).join("")}</div>`;
+  for (const k of SND_EX) h += `<div class="snd-row snd-ex"><div>${k}</div>${ex.map((e) => `<div class="snd-xv">${e[k] ?? "–"}</div>`).join("")}</div>`;
   return h + "</div>";
 }
 
@@ -1883,7 +1881,7 @@ function sndOpen(mode, pt) {                  // from a click on the picture (mo
   const S = {
     sc: av.sc, mode, pt: pt || null, prim: { id: av.mod.id, run: av.r.run }, valid: tmMs(av.r.run) + state.step * 3600e3, ptValid: null,
     on: { ifs: av.mod.id === "ifs", aifs: av.mod.id === "aifs" }, run: {}, res: {}, stn: null, stnList: [], obsList: null, obsTm: null, obsOn: true,
-    view: { ...SK_DEF }, parcel: true, seq: 0, raf: 0, list: [], empty: "",
+    view: { ...SK_DEF }, parcel: true, seq: 0, raf: 0, list: [], all: [], empty: "",
   };
   state.snd = S;
   snd.domain = av.domain;
@@ -1943,7 +1941,7 @@ function sndRenderHead(S) {                   // title, tabs, station pickers an
     const res = S.res[sm.id], on = S.on[sm.id];
     const opts = res.runs.length
       ? res.runs.map((x) => `<option value="${x.r.run}"${res.pick && x.r.run === res.pick.r.run ? " selected" : ""}>${tmDay(x.r.run)}</option>`).join("")
-      : `<option>이 시각 자료 없음</option>`;
+      : `<option>없음</option>`;
     return `<div class="snd-ser${on ? " on" : ""}"><button type="button" class="snd-tog" data-tog="${sm.id}" aria-pressed="${on}"><i style="background:${sm.t}"></i><i style="background:${sm.td}"></i>${sm.name}</button>`
       + `<select data-run="${sm.id}" aria-label="${sm.name} 발표 런"${on && res.runs.length ? "" : " disabled"}>${opts}</select></div>`;
   }).join("");
@@ -1960,7 +1958,7 @@ async function sndUpdate() {                  // (re)load what the window shows
   sndRenderHead(S);
   const cell = sndCellNow(S);
   if (S.mode === "stn" && cell) { S.pt = cell; snd.lon = cell.lon; snd.lat = cell.lat; sndRefresh(); }     // the clicked point follows the station
-  S.list = [];
+  S.list = []; S.all = [];
   if (!cell) {
     S.empty = S.mode === "stn" ? "고를 수 있는 고층 관측소가 없어요." : "지도의 점선 상자 안을 눌러 지점을 고르면 여기에 나와요.";
     $("snd-sum").innerHTML = ""; $("snd-idx").innerHTML = "";
@@ -1973,12 +1971,13 @@ async function sndUpdate() {                  // (re)load what the window shows
     if (!S.on[sm.id]) continue;
     const pick = S.res[sm.id].pick;
     jobs.push((async () => {
-      if (!pick) return { err: `${sm.name}: 이 시각 자료가 없어요${sm.id === "aifs" ? " (AIFS는 6시간 간격)" : ""}` };
+      const gone = { key: sm.id, name: sm.name, tcol: sm.t, dcol: sm.td, err: "" };
+      if (!pick) return { ...gone, err: `이 시각 자료가 없어요${sm.id === "aifs" ? " (AIFS는 6시간 간격)" : ""}` };
       try {
         const pr = sndProfile(S.sc, await sndLoad(sm.id, pick.r.run, pick.step), cell.i, cell.j);
         if (!pr) throw new Error("no data");
         return { key: sm.id, name: sm.name, tcol: sm.t, dcol: sm.td, dash: sm.dash, pts: [{ p: pr.sp, t: pr.t2, td: pr.td2, u: pr.u10, v: pr.v10 }, ...pr.lev], pr, an: analyse(pr) };
-      } catch (e) { console.warn("단열선도", e); return { err: `${sm.name}: 불러오지 못했어요` }; }
+      } catch (e) { console.warn("단열선도", e); return { ...gone, err: "불러오지 못했어요" }; }
     })());
   }
   if (S.mode === "stn" && S.obsOn && S.stn && S.obsTm) {
@@ -1987,20 +1986,21 @@ async function sndUpdate() {                  // (re)load what the window shows
         const b = sondeBuild(await sondeLoad(S.stn, S.obsTm), S.sc.levels);
         if (!b) throw new Error("no data");
         return { key: "obs", name: SND_OBS.name, tcol: SND_OBS.t, dcol: SND_OBS.td, dash: "", obs: true, pts: b.pts, pr: b.pr, an: analyse(b.pr) };
-      } catch (e) { console.warn("고층 관측", e); return { err: "관측: 불러오지 못했어요" }; }
+      } catch (e) { console.warn("고층 관측", e); return { key: "obs", name: SND_OBS.name, tcol: SND_OBS.t, dcol: SND_OBS.td, obs: true, err: "아직 올라오지 않았거나 불러오지 못했어요" }; }
     })());
   }
   const out = await Promise.all(jobs);
   if (state.snd !== S || seq !== S.seq) return;
+  S.all = out;
   S.list = out.filter((x) => !x.err);
-  S.empty = out.filter((x) => x.err).map((x) => x.err).join(" · ") || "켜진 자료가 없어요. 위의 버튼을 눌러 켜 보세요.";
+  S.empty = out.filter((x) => x.err).map((x) => `${x.name}: ${x.err}`).join(" · ") || "켜진 자료가 없어요. 위의 버튼을 눌러 켜 보세요.";
   $("snd-body").classList.remove("busy");
-  const errs = out.filter((x) => x.err).map((x) => x.err);
-  $("snd-sum").innerHTML = S.list.map((sr) => {
-    const m = sndSummary(sr.an);
-    return `<div class="snd-sum c${m.lv}">${S.list.length > 1 ? `<b style="color:${sr.obs ? "var(--ink)" : sr.tcol}">${sr.name}</b> ` : ""}${m.txt}</div>`;
-  }).join("") + errs.map((e) => `<div class="snd-warn">${e}</div>`).join("");
-  $("snd-idx").innerHTML = S.list.length ? sndTable(S.list)
+  const col = (sr) => (sr.obs ? "var(--ink)" : sr.tcol);
+  $("snd-sum").innerHTML = out.map((sr) => {
+    const m = sr.err ? null : sndSummary(sr.an);
+    return `<div class="snd-sum ${m ? "c" + m.lv : "cx"}"><b style="color:${col(sr)}">${sr.name}</b> ${m ? m.txt : sr.err}</div>`;
+  }).join("");
+  $("snd-idx").innerHTML = out.length ? sndTable(out)
     + (S.list.some((x) => x.obs) ? `<p class="snd-foot">관측값도 모델과 같은 조건(지상과 925·850·700·500·300·200 hPa)만 골라 계산했어요. 높은 층의 이슬점은 관측이 없을 때가 많아요.</p>` : "") : "";
   sndDraw();
 }
