@@ -233,8 +233,9 @@
         <div class="snd-chart" id="snd-chart"></div>
         <div class="snd-bar">
           <button id="snd-prev" class="btn" aria-label="이전 시각">◀</button>
-          <input id="snd-slider" type="range" min="0" max="0" value="0" aria-label="시각">
+          <div class="snd-valid" id="snd-valid" aria-live="polite"></div>
           <button id="snd-next" class="btn" aria-label="다음 시각">▶</button>
+          <input id="snd-slider" type="range" min="0" max="0" value="0" aria-label="시각">
         </div>
         <div class="snd-tools">
           <button id="snd-zin" class="btn" aria-label="확대">＋</button>

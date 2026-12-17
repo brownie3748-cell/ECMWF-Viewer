@@ -325,9 +325,12 @@ dialog.snd { max-width: 1040px; }
 .snd-ser select { border: 0; padding: 4px 2px; font-size: .78rem; width: 6.2em; min-width: 0; }
 .snd-ser { min-width: 0; flex: 1 1 auto; white-space: nowrap; }
 .snd-tog { white-space: nowrap; }
-.snd-bar { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
+.snd-bar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "prev valid next" "slider slider slider"; align-items: center; gap: 4px 6px; margin-top: 6px; }
 .snd-bar .btn { padding: 6px 12px; min-width: 40px; }
-#snd-slider { flex: 1; min-width: 0; margin: 0; }
+#snd-prev { grid-area: prev; } #snd-next { grid-area: next; }
+.snd-valid { grid-area: valid; text-align: center; font-size: 1.25rem; font-weight: 700; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.snd-valid small { font-size: .78rem; font-weight: 400; color: var(--muted); }
+#snd-slider { grid-area: slider; min-width: 0; margin: 0; width: 100%; }
 #snd-zin, #snd-zout { font-size: 1.25rem; line-height: 1; }
 .snd-body { display: grid; grid-template-columns: minmax(0, 500px) minmax(0, 1fr); gap: 12px; align-items: start; }
 .snd-body.busy { opacity: .45; }
@@ -387,6 +390,8 @@ dialog.snd { max-width: 1040px; }
   .snd-tools .btn { padding: 4px 8px; min-width: 30px; font-size: .8rem; border-radius: 8px; }
   #snd-zin, #snd-zout { font-size: 1rem; }
   .snd-bar .btn { padding: 4px 10px; min-width: 34px; font-size: .85rem; border-radius: 10px; }
+  .snd-valid { font-size: 1.05rem; }
+  .snd-valid small { font-size: .7rem; }
   .snd-sum { padding: 6px 10px; font-size: .85rem; }
   .snd-val { font-size: .78rem; padding: 1px 2px; }
   .snd-xv { font-size: .74rem; }
