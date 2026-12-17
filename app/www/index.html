@@ -44,8 +44,10 @@
         <svg class="obs-layer" id="obs-layer" hidden></svg>
         <div class="snd-marker" id="snd-marker" hidden></div>
       </div>
+      <button id="snd-open" class="snd-open" hidden aria-label="고층 지점 — 실제 관측과 비교" title="고층 지점 — 실제 관측(라디오존데)과 비교">🎈</button>
       <div class="loading" id="loading" hidden>불러오는 중…</div>
     </section>
+    <div class="snd-hint" id="snd-hint" hidden>한반도 부근 클릭 시 단열선도 조회</div>
 
     <section class="card timebar">
       <div class="valid">
@@ -78,8 +80,6 @@
         <span>북태평양고기압선 (500 hPa H−50, 모든 층에 겹쳐 보기)</span>
       </label>
       <div class="wpsh-info" id="wpsh-info"></div>
-      <div class="snd-hint" id="snd-hint" hidden>점선 상자 안을 누르면 단열선도(소나타)를 볼 수 있어요</div>
-      <button id="snd-open" class="btn wide" hidden>🎈 고층 지점 — 실제 관측(라디오존데)과 비교</button>
     </section>
 
     <section class="pubtimes" aria-label="모델별 자료 공개 시각">
@@ -245,7 +245,7 @@
           <button id="snd-reset" class="btn" aria-label="처음 모습으로">↺</button>
           <label class="snd-chk"><input type="checkbox" id="snd-parcel" checked> 상승 공기 선</label>
         </div>
-        <div class="snd-tip">휠·두 손가락으로 확대·축소, 끌어서 이동, 두 번 누르면 처음으로</div>
+        <div class="snd-tip">휠·두 손가락으로 확대·축소, 끌어서 이동, 두 번 누르면 처음으로.<br><span class="lg-dry">갈색 실선</span> 건조단열선 · <span class="lg-moist">초록 점선</span> 습윤단열선</div>
       </div>
       <div class="snd-side">
         <div id="snd-sum"></div>
@@ -257,7 +257,7 @@
       <p>가로는 기온, 세로는 높이(기압, 위로 갈수록 높아요)입니다. 굵은 선은 기온, 그 옆 선은 이슬점(공기 속 수증기의 양)이에요.
         두 선이 가까우면 공기가 습하고 구름이 잘 생겨요. <b>IFS는 빨강·초록, AIFS는 보라·파랑(점선), 실제 관측은 검정·회색</b>이에요.
         위의 버튼으로 모델을 켜고 끄고, 칸마다 어느 시각 발표(런)를 볼지 고를 수 있어요.
-        가는 점선은 지면의 공기가 위로 떠오를 때의 기온이에요. 기온 선보다 오른쪽(따뜻)이면 계속 떠올라 소나기구름이 자랄 수 있어요(주황 면은 모델 하나만 켰을 때 칠해요).
+        배경의 갈색 실선은 건조단열선(마르거나 구름이 안 생긴 공기가 올라갈 때 식는 길), 초록 점선은 습윤단열선(구름이 생기며 올라갈 때의 길)이에요. 가는 점선은 지면의 공기가 위로 떠오를 때의 기온이에요. 기온 선보다 오른쪽(따뜻)이면 계속 떠올라 소나기구름이 자랄 수 있어요(주황 면은 모델 하나만 켰을 때 칠해요).
         오른쪽 깃발 모양은 바람(방향과 세기)이고, 자료마다 한 줄씩 나와요.</p>
       <p><b>고층 지점</b> 탭에서는 기상청이 풍선(라디오존데)으로 직접 잰 관측을 골라, 같은 시각의 모델 예보 위에 겹쳐 볼 수 있어요.
         관측은 보통 하루 두 번(09·21시 전후) 있고, 관측소는 모델 격자(약 0.25°)에서 가장 가까운 점과 비교하므로 높이·위치가 조금 달라요.
