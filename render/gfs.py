@@ -7,7 +7,7 @@ after the cycle (f000..f384 of the 06Z run were still 404 at 3 h).
 Same interface as sources.Sources / kim.KimSource (run_complete, fetch_step). Each step is written as an .npz of
 (name, level) -> field on the regular lat/lon grid of the read region, which render.grib.read already accepts;
 names are the app's (IFS) ones: msl, sp, 2t, 2d, 10u, 10v, tp (m, accumulated from the run start), csnow (share of the
-6 h window with snow, 0..1; the msl chart's snow area), and
+chart's precipitation window with snow, 0..1; the msl chart's snow area), and
 gh/t/u/v/q/r on pressure levels.
 """
 
@@ -22,6 +22,8 @@ import time
 
 import numpy as np
 import requests
+
+from . import fetch
 
 log = logging.getLogger(__name__)
 
@@ -98,6 +100,7 @@ class GfsSource:
         self.lat, self.lon = target_grid(cfg)
         self.s = requests.Session()
         self._tp: dict = {}                       # (run, step) -> tp array: a precipitation window needs no new request
+        self._cs: dict = {}                       # (run, step) -> CSNOW as sent (average since the last 6 h reset)
 
     # ------------------------------------------------------------------ requests
     def _params(self, run, step, names, levels, box=True) -> dict:
@@ -173,6 +176,19 @@ class GfsSource:
             pass
         return None
 
+    def _snow_share(self, run: dt.datetime, step: int, avg: np.ndarray) -> np.ndarray:
+        """Share of the chart's precipitation window with snow. GFS averages CSNOW from the last 6 h reset (+3 h:
+        0-3 h, +6 h: 0-6 h, +9 h: 6-9 h ...); with 3 h windows (owner 2026-12-19) the second half of a 6 h period is
+        2 x avg(0-6) - avg(0-3), from the step before. Without that step (a resumed run) the 6 h share is used."""
+        self._cs[(run, step)] = avg
+        self._cs.pop((run, step - 6), None)
+        period = (step - 1) % 6 + 1 if step > 0 else 0
+        window = fetch.tp_window(step, self.cfg)
+        prev = self._cs.get((run, step - 3))
+        if period == 6 and window == 3 and prev is not None:
+            return np.clip(2.0 * avg - prev, 0.0, 1.0)
+        return avg
+
     def fetch_step(self, run: dt.datetime, step: int, outdir, tp_only: bool = False) -> dict:
         outdir = pathlib.Path(outdir)
         outdir.mkdir(parents=True, exist_ok=True)
@@ -206,6 +222,8 @@ class GfsSource:
             if data is None:
                 raise RuntimeError(f"all GFS sources failed for {run:%Y%m%d%H}+{step}")
             self._tp[(run, step)] = data[("tp", 0)]
+            if not tp_only and ("csnow", 0) in data:
+                data[("csnow", 0)] = self._snow_share(run, step, data[("csnow", 0)])
         arrays = {"lat": self.lat, "lon": self.lon}
         for (n, lv), a in data.items():
             if a.shape != (self.lat.size, self.lon.size):

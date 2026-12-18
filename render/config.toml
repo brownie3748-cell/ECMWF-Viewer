@@ -407,7 +407,7 @@ aws_pattern = ":(HGT|TMP|UGRD|VGRD|SPFH):(1000|925|850|700|500|300|200) mb:|:RH:
 aws_tp_pattern = ":APCP:surface:"
 
 [site]
-retention_runs = 12             # newest complete runs kept on the published site (3 days)
+retention_runs = 10             # newest complete runs kept on the published site (2.5 days; owner 2026-12-19, was 12 = 3 days)
 lookback_runs = 18              # how many past 6-hourly cycles to consider when polling
 process_order = ["ifs", "aifs", "aifsens", "ifsens", "gfs", "gefs", "kimg", "kimr", "ifs01"]   # within a cycle: lightest model first (0.1 deg is slowest)
 workers = 4                     # parallel render processes
@@ -637,6 +637,7 @@ title_rain = "{name} 850 / 925hPa Equivalent Potential Temperature, 6h Precipita
 # 333 K red, 279 K blue, the same style (owner 2026-11-27)
 ref_lines = { t850 = [[0.0, 1.0], [-8.0, 0.4]], t2m = [[0.0, 1.0]], z500 = [[5880.0, 0.5, "#e00000"], [5400.0, 0.5, "#1f4fd0"]], te850 = [[333.0, 0.5, "#e00000"], [279.0, 0.5, "#1f4fd0"]], te925 = [[333.0, 0.5, "#e00000"], [279.0, 0.5, "#1f4fd0"]] }
 [models.override.site]
+retention_runs = 5              # 2.5 days of 00/12Z runs (owner 2026-12-19)
 render_version = 3              # 3: 5880 / 5400 gpm lines; 2: 500 hPa height panel (owner 2026-11-25)
 [models.override.style]
 model_label = "ECMWF IFS ENS 0.25deg"
@@ -646,18 +647,19 @@ credit = "Adapted from 'ECMWF IFS 15-day Ensemble Forecast Data' by ECMWF, CC BY
 id = "gfs"
 label = "GFS 0.25°"
 charts = "all"
-# Owner 2026-12-17: 00/12Z only, 6-hourly to +384 h, 3 days kept (6 runs). Estimated ~186 MB and ~1.7k R2 writes per run.
+# Owner 2026-12-19: every run (00/06/12/18Z), 3-hourly to +384 h (06Z +381/+384 h: 200, measured 2026-12-18), 2.5 days
+# kept (10 runs). Estimated ~335 MB and ~260 R2 writes per run (129 step bundles + soundings).
 [models.override.data]
 source = "gfs"
-run_hours = [0, 12]
+run_hours = [0, 6, 12, 18]
 grid_deg = 0.25
-publish_every_h = 6
-tp_short_accum_h = 6
-tp_long_accum_h = 6
+publish_every_h = 3
+publish_every_h_long = 3
+tp_short_accum_h = 3            # 3 h precipitation at every step (render/gfs.py turns CSNOW into the 3 h share with snow)
+tp_long_accum_h = 3
 max_step_main = 384
 max_step_short = 384
 [models.override.site]
-retention_runs = 6
 render_version = 2              # 2: snow area on msl (csnow), sounding files; 1: first GFS charts
 [models.override.style]
 model_label = "NOAA GFS 0.25deg"
@@ -673,7 +675,7 @@ charts = ["plume_seoul", "plume_cheongju", "plume_daejeon", "plume_gangneung", "
 [models.override.data]
 source = "ens"
 model = "gefs"
-run_hours = [0, 12]                # 00/12Z only, like GFS and ECMWF ENS
+run_hours = [0, 6, 12, 18]         # owner 2026-12-19: every run like GFS (06/18Z +384 h: 200, measured 2026-12-18)
 [models.override.ens]
 provider = "gefs"                  # render/gefs.py: NOMADS grib filter, one small request per member and step
 members = 30                       # + control
