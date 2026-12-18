@@ -350,6 +350,83 @@ def _newer_complete(cfg, sources, complete, queue):
     return found
 
 
+def _anom_clim(st, cfg, mcfg, c, work) -> None:
+    """편차 maps: the climatology days a run needs, read by the render workers (ANOM_CLIM_DIR)."""
+    if not any(x["id"].startswith("a_") for x in mcfg["site"]["charts"]):
+        return
+    from . import clim as clim_mod
+    cdir = work / "clim_grid"
+    steps_all = fetch.published_steps(c.hour, mcfg) + fetch.hourly_steps(c.hour, mcfg)
+    if clim_mod.fetch_grid(st, cfg, c, max(steps_all), cdir):
+        log.warning("%s %s: map climatology missing in the store (run clim.yml): no 편차 maps", mcfg["model_id"], f"{c:%Y%m%d%H}")
+    os.environ["ANOM_CLIM_DIR"] = str(cdir)
+
+
+def hires_candidates(cfg, runs, mine, now=None) -> list[tuple[str, dt.datetime]]:
+    """[(model, cycle)] of published runs that still have to be re-rendered from the 0.1 deg data, newest first
+    (cfg["hires"]: pairs {model: hires model id}, max_age_h; the hires model's run_hours decide which cycles)."""
+    h = cfg.get("hires")
+    if not h:
+        return []
+    now = now or dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+    out = []
+    for mid, hid in h["pairs"].items():
+        if mid not in mine:
+            continue
+        hours = config.for_model(cfg, hid)["data"].get("run_hours", [0, 6, 12, 18])
+        for rs, e in runs.get(mid, {}).items():
+            c = dt.datetime.strptime(rs, "%Y%m%d%H")
+            if e.get("hr") or e.get("partial") or c.hour not in hours or (now - c).total_seconds() > h["max_age_h"] * 3600:
+                continue
+            out.append((c, mid))
+    out.sort(reverse=True)
+    return [(mid, c) for c, mid in out]
+
+
+def _hires_pass(args, cfg, st, ready, runs, mine, sizes, work, stage, t_start) -> tuple[list, list]:
+    """Re-render published runs from the 0.1 deg data and overwrite their images (same names, so nothing of the
+    0.25 deg render is left). Nothing is uploaded unless the whole run rendered with the same steps; a failure is
+    retried by the next poll. Returns (done, notes)."""
+    h = cfg["hires"]
+    done, notes = [], []
+    for mid, c in ready[: h["per_poll"]]:
+        rs = f"{c:%Y%m%d%H}"
+        if (time.monotonic() - t_start) / 60 > args.time_budget_min - h["reserve_min"]:
+            notes.append(f"{mid}/{rs}: not started (time budget)")
+            break
+        hid = h["pairs"][mid]
+        hcfg = config.for_model(cfg, hid)
+        store_mod.clear_dir(stage)
+        try:
+            hsrc = sources_mod.make_sources(hcfg)
+            _anom_clim(st, cfg, hcfg, c, work)
+            hmeta = pipeline.render_run(hcfg, hsrc, c, stage, work, cfg_path=args.config,
+                                        resume={"deadline": t_start + args.hard_stop_min * 60})
+            old = st.get_json(f"{mid}/{rs}/meta.json")
+            if not old or hmeta.get("missing_steps") or old.get("steps") != hmeta["steps"] \
+                    or old.get("hourly_steps", []) != hmeta.get("hourly_steps", []):
+                raise RuntimeError("0.1 deg render does not match the stored run (steps)")
+            rdir = stage / hid / rs
+            for p in rdir.rglob("*"):          # images only: soundings and the 강수 비교 maps stay as published
+                if p.is_file() and p.suffix != "." + old.get("ext", "png"):
+                    p.unlink()
+            up = st.upload_dir(rdir, f"{mid}/{rs}/", sizes, keep_others=True)
+            old.update({"hires": hid, "wpsh": hmeta["wpsh"], "hires_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                        "bytes": sum(v for k, v in sizes.items() if k.startswith(f"{mid}/{rs}/"))})
+            st.put_bytes(f"{mid}/{rs}/meta.json", json.dumps(old, separators=(",", ":")).encode(), "no-cache, max-age=0")
+        except (kim.QuotaError, RuntimeError) as e:
+            notes.append(f"{mid}/{rs}: {str(e)[:200]}")
+            if isinstance(e, store_mod.StorageCapError):
+                break
+            continue
+        finally:
+            store_mod.clear_dir(stage)
+        runs[mid][rs] = site.run_entry(old)
+        write_manifest(cfg, st, runs, mine)
+        done.append(f"{mid}/{rs} ({up / 1e6:.0f} MB, {hmeta['wall_seconds']:.0f} s)")
+    return done, notes
+
+
 def cmd_poll(args, cfg):
     work = pathlib.Path(args.work)
     stage = work / "stage"
@@ -400,7 +477,13 @@ def cmd_poll(args, cfg):
     lines = ["## Poll result", "", f"Store: {st.name}; models: {args.models} ({', '.join(mine)})", ""]
     for mid in mine:
         lines.append(f"- {mid}: complete runs in window {[f'{c:%Y%m%d%H}' for c in complete[mid]]}")
-    if not todo and not remove and not manifest_stale:
+    # published runs whose 0.1 deg data is out (one HEAD each): re-rendered after the normal queue
+    hr_ready = []
+    for mid, c in hires_candidates(cfg, runs, mine)[: (cfg.get("hires") or {}).get("per_poll", 1) + 2]:
+        hsrc = sources_mod.make_sources(config.for_model(cfg, cfg["hires"]["pairs"][mid]))
+        if hsrc.run_complete(c):
+            hr_ready.append((mid, c))
+    if not todo and not remove and not manifest_stale and not hr_ready:
         if kma_usage["calls"] != kma_calls0:
             kim.save_usage(st, kma_usage)       # completeness probes count against the daily budget
         lines.append("\nNothing to do.")
@@ -459,14 +542,7 @@ def cmd_poll(args, cfg):
                 live = LiveRun(cfg, mcfg, st, mid, c, rv[mid], sizes, runs, mine,
                                usage=kma_usage if kim.is_kma(mcfg) else None,
                                deadline=t_start + args.hard_stop_min * 60 if kim.is_kma(mcfg) else None)
-            if any(x["id"].startswith("a_") for x in mcfg["site"]["charts"]):
-                # 편차 maps: the climatology days this run needs, read by the render workers (ANOM_CLIM_DIR)
-                from . import clim as clim_mod
-                cdir = work / "clim_grid"
-                steps_all = fetch.published_steps(c.hour, mcfg) + fetch.hourly_steps(c.hour, mcfg)
-                if clim_mod.fetch_grid(st, cfg, c, max(steps_all), cdir):
-                    log.warning("%s %s: map climatology missing in the store (run clim.yml): no 편차 maps", mid, rs)
-                os.environ["ANOM_CLIM_DIR"] = str(cdir)
+            _anom_clim(st, cfg, mcfg, c, work)
             meta = pipeline.render_run(mcfg, src, c, stage, work, cfg_path=args.config,
                                        resume=live.resume() if live else None)
             if live:
@@ -507,7 +583,10 @@ def cmd_poll(args, cfg):
             queue.insert(0, item)
             complete[item[1]].insert(0, item[0])
             late.append(f"{item[1]}/{item[0]:%Y%m%d%H}")
-    if not rendered and not removed and manifest_stale:
+    hr_done, hr_notes = [], []
+    if hr_ready and not error:
+        hr_done, hr_notes = _hires_pass(args, cfg, st, hr_ready, runs, mine, sizes, work, stage, t_start)
+    if not rendered and not removed and not hr_done and manifest_stale:
         write_manifest(cfg, st, runs, mine)
     if any(kim.is_kma(m) for m, _ in sources.values()):
         kim.save_usage(st, kma_usage)
@@ -520,6 +599,7 @@ def cmd_poll(args, cfg):
               f"Skipped (time budget or cap, next poll): {skipped or 'none'}",
               f"Published while this job ran (moved to the front): {late or 'none'}",
               f"Failed (retried next poll): {failed or 'none'}",
+              f"0.1 deg re-render: done {hr_done or 'none'}; waiting / failed {hr_notes or 'none'}",
               f"KMA API Hub today (KST): {kma_usage['calls']} calls, {kma_usage['bytes'] / 1e9:.2f} GB "
               f"(guard {cfg['kma_quota']['max_calls_per_day']} calls / {cfg['kma_quota']['max_bytes_per_day'] / 1e9:.1f} GB)"
               + (f"; {probe_notes}" if probe_notes else ""), ""]

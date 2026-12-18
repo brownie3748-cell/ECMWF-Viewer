@@ -10,7 +10,7 @@ import numpy as np
 
 from render import config, derive, fetch, kim, site
 from render import store as store_mod
-from render.__main__ import _newer_complete, _poll_plan, recent_cycles
+from render.__main__ import _newer_complete, _poll_plan, hires_candidates, recent_cycles
 
 CFG = config.load()
 
@@ -32,7 +32,7 @@ class Steps(unittest.TestCase):
         ifs = config.for_model(CFG, "ifs")
         self.assertEqual((len(fetch.published_steps(0, ifs)), fetch.published_steps(12, ifs)[-1]), (85, 360))
         self.assertEqual(fetch.published_steps(18, ifs)[-1], 144)       # 06/18Z: +144 h (+150 h: 404, measured)
-        self.assertEqual(fetch.published_steps(0, config.for_model(CFG, "ifs01"))[-1], 240)   # 0.1 deg: +240 h
+        self.assertEqual(fetch.published_steps(0, config.for_model(CFG, "ifs01"))[-1], 360)   # 0.1 deg: +360 h (measured 2026-12-18)
 
     def test_tp_window(self):
         self.assertEqual(fetch.tp_window(144, CFG), 3)
@@ -60,8 +60,7 @@ class Models(unittest.TestCase):
             a = [c["id"] for c in config.for_model(CFG, mid)["site"]["charts"] if c["id"].startswith("a_")]
             self.assertEqual(len(a), 8, mid)
         hi = [c["id"] for c in config.for_model(CFG, "ifs01")["site"]["charts"]]
-        for gone in ("gz300", "gz200", "gz500_wide", "wpsh500_wide"):
-            self.assertNotIn(gone, hi)
+        self.assertEqual(hi, ids)                         # the 0.1 deg pass replaces every IFS chart (2026-12-18)
         self.assertEqual(len(config.for_model(CFG, "aifs")["site"]["charts"]), 26)
         for mid in ("ifs", "ifs01", "aifs", "kimr"):
             ids = [c["id"] for c in config.for_model(CFG, mid)["site"]["charts"]]
@@ -137,6 +136,20 @@ class Storage(unittest.TestCase):
             st.upload_dir(fake_stage(t / "b", "ifs", "2026111500", 3), "ifs/2026111500/", sizes, last="meta.json")
             self.assertEqual(sum(1 for k in sizes if k.startswith("ifs/2026111500/")), 4)
             self.assertEqual(st.list_sizes(), sizes)
+
+    def test_keep_others_counts_only_replaced_keys(self):
+        # a 0.1 deg pass overwrites the images of a stored run: the cap check must count the old ones once
+        with tempfile.TemporaryDirectory() as t:
+            t = pathlib.Path(t)
+            st = store_mod.LocalStore(self.cfg(max_bytes=900), t / "bucket")
+            sizes = st.list_sizes()
+            st.upload_dir(fake_stage(t / "a", "ifs", "2026111500", 5), "ifs/2026111500/", sizes, last="meta.json")
+            keep = sum(sizes.values())
+            d = fake_stage(t / "b", "ifs", "2026111500", 5)
+            (d / "meta.json").unlink()
+            st.upload_dir(d, "ifs/2026111500/", sizes, keep_others=True)       # 500 B over 500 B stored, cap 900
+            self.assertEqual(sum(sizes.values()), keep)
+            self.assertIn("ifs/2026111500/meta.json", sizes)
 
     def test_request_budget(self):
         with tempfile.TemporaryDirectory() as t:
@@ -607,3 +620,26 @@ class WebpAndLive(unittest.TestCase):
         self.assertIn("a_t2m", s["charts"])
         self.assertNotIn("a_t850", s["charts"])           # not in every step: not listed
         self.assertEqual(pipeline.run_summary(ifs, C("2026112706"), res)["wpsh"], s["wpsh"])    # 06/18Z too (2026-12-17)
+
+
+class Hires(unittest.TestCase):
+    def test_config(self):
+        h = config.for_model(CFG, "ifs01")
+        self.assertEqual([c["id"] for c in h["site"]["charts"]], [c["id"] for c in config.for_model(CFG, "ifs")["site"]["charts"]])
+        self.assertEqual((h["data"]["resolution"], h["data"]["max_step_main"], h["data"]["run_hours"]), ("0p1", 360, [0, 12]))
+        self.assertEqual(CFG["hires"]["pairs"], {"ifs": "ifs01"})
+        self.assertNotIn("ifs01", CFG["sounding"]["models"])             # the soundings stay 0.25 deg
+        self.assertFalse(next(m for m in CFG["models"] if m["id"] == "ifs01")["enabled"])
+
+    def test_run_entry_flag(self):
+        meta = {"run": "2026121800", "steps": [0], "wpsh": None}
+        self.assertNotIn("hr", site.run_entry(meta))
+        self.assertEqual(site.run_entry(dict(meta, hires="ifs01"))["hr"], 1)
+
+    def test_candidates(self):
+        runs = {"ifs": {"2026121800": {}, "2026121706": {}, "2026121700": {"hr": 1}, "2026121712": {"partial": True},
+                        "2026121612": {}}, "aifs": {"2026121800": {}}}
+        now = dt.datetime(2026, 12, 18, 12)
+        self.assertEqual(hires_candidates(CFG, runs, ["ifs", "aifs"], now), [("ifs", C("2026121800"))])   # 06Z, done, partial, old: no
+        self.assertEqual(hires_candidates(CFG, runs, ["aifs"], now), [])
+        self.assertEqual(hires_candidates(CFG, runs, ["ifs"], dt.datetime(2026, 12, 18, 23, 0))[0], ("ifs", C("2026121800")))

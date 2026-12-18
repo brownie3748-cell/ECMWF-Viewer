@@ -164,7 +164,8 @@ function url(runId, chartId, step) {
     .replace("{chart}", (mod.chart_prefix || "") + chartId)
     .replace("{step:03d}", String(step).padStart(3, "0"));
   // runs rendered as WebP (2026-11-27 on) say so; older runs keep .png
-  return state.base + (fr && fr.ext ? p.replace(/\.png$/, "." + fr.ext) : p);
+  const u = state.base + (fr && fr.ext ? p.replace(/\.png$/, "." + fr.ext) : p);
+  return fr && fr.hr ? u + "?v=h" : u;      // re-rendered from the 0.1 deg data under the same name: a new URL beats the browser cache
 }
 function wpshFor(r, step) {
   if (!r.wpsh) return { drawn: false, why: "06·18UTC 런은 선을 그리지 않아요" };
