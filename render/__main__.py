@@ -376,6 +376,8 @@ def hires_candidates(cfg, runs, mine, now=None) -> list[tuple[str, dt.datetime]]
         hours = config.for_model(cfg, hid)["data"].get("run_hours", [0, 6, 12, 18])
         for rs, e in runs.get(mid, {}).items():
             c = dt.datetime.strptime(rs, "%Y%m%d%H")
+            if bool(e.get("bnd")) != bool(cfg["output"].get("bundle")):
+                continue                     # rendered before / after step bundles: the new images would not fit it
             if e.get("hr") or e.get("partial") or c.hour not in hours or (now - c).total_seconds() > h["max_age_h"] * 3600:
                 continue
             out.append((c, mid))
@@ -407,8 +409,11 @@ def _hires_pass(args, cfg, st, ready, runs, mine, sizes, work, stage, t_start) -
                     or old.get("hourly_steps", []) != hmeta.get("hourly_steps", []):
                 raise RuntimeError("0.1 deg render does not match the stored run (steps)")
             rdir = stage / hid / rs
+            if bool(old.get("bundle")) != bool(hmeta.get("bundle")):
+                raise RuntimeError("0.1 deg render does not match the stored run (step bundles)")
+            keep = ".bin" if hmeta.get("bundle") else "." + old.get("ext", "png")
             for p in rdir.rglob("*"):          # images only: soundings and the 강수 비교 maps stay as published
-                if p.is_file() and p.suffix != "." + old.get("ext", "png"):
+                if p.is_file() and (p.suffix != keep or p.name.startswith("snd_")):
                     p.unlink()
             up = st.upload_dir(rdir, f"{mid}/{rs}/", sizes, keep_others=True)
             old.update({"hires": hid, "wpsh": hmeta["wpsh"], "hires_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),

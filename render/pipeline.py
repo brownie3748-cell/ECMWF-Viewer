@@ -145,12 +145,17 @@ def render_step(run_s: str, step: int, grib_path: str, tp_prev_path: str | None,
     if hourly_only:                                    # surface-only step: surface charts, no WPSH
         want = [c for c in want if c in cfg["data"]["hourly"]["charts"]]
 
+    bundle = {} if cfg["output"].get("bundle") else None     # one file per step (encode.pack), else one per chart
+
     def save(chart_id, frame):
         data = encode.encode(frame.png_bytes(), fmt, cfg["output"]["png8_colors"], cfg["output"]["webp_quality"])
+        sizes[chart_id] = len(data)
+        if bundle is not None:
+            bundle[chart_id] = data
+            return
         path = out / encode.with_ext(cfg["site"]["path"].format(model=cfg["model_id"], run=run_s, chart=chart_id,
                                                                 step=step), fmt).split("/", 2)[-1]
         path.write_bytes(data)
-        sizes[chart_id] = len(data)
 
     clim = None
     if any(c.startswith("a_") for c in want):
@@ -179,6 +184,8 @@ def render_step(run_s: str, step: int, grib_path: str, tp_prev_path: str | None,
         save("wpsh500", fr)
     if "wpsh500_wide" in want:
         save("wpsh500_wide", plot.overlay_wpsh(cfg, F, run, step, "wide")[0])
+    if bundle:
+        (out / encode.bundle_name(step)).write_bytes(encode.pack(bundle))
     snd = 0
     if sounding.enabled(cfg) and not hourly_only:         # profiles of the Korea box for the app's click-a-point skew-T
         try:
@@ -193,7 +200,7 @@ def render_step(run_s: str, step: int, grib_path: str, tp_prev_path: str | None,
             pathlib.Path(p).unlink(missing_ok=True)
     wpsh = [round(res["H"]), round(res["line_gpm"])] if res.get("drawn") else None
     return {"step": step, "seconds": time.monotonic() - t0, "bytes": sum(sizes.values()) + snd,
-            "images": len(sizes), "wpsh": wpsh, "charts": sorted(sizes), "snd": snd}
+            "images": len(sizes), "wpsh": wpsh, "charts": sorted(sizes), "snd": snd, "bundle": bundle is not None}
 
 
 def run_summary(cfg: dict, run: dt.datetime, results: list[dict]) -> dict:
@@ -210,6 +217,8 @@ def run_summary(cfg: dict, run: dt.datetime, results: list[dict]) -> dict:
         "bytes": sum(r["bytes"] for r in results),
         "ext": encode.EXT[cfg["output"]["format"]],
     }
+    if any(r.get("bundle") for r in results):
+        out["bundle"] = 1                   # images in b_<step>.bin step bundles (2026-12-19; app 0.29)
     if any(r.get("snd") for r in results):
         out["snd"] = 1                      # the run has sounding files (snd_<step>.bin) for the app's click-a-point skew-T
     # 편차 maps: listed only when every main step has them (the app then never asks for a missing image)

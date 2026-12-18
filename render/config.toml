@@ -874,6 +874,8 @@ format = "webp8"                # png | png8 | webp_lossless | webp_q | webp8. w
                                 # (estimated). Runs keep the type they were rendered with (app 0.12 reads ext).
 png8_colors = 256
 webp_quality = 85
+bundle = true                   # 2026-12-19: a map step's charts in one file b_<step>.bin (encode.pack): one R2 write per step
+                                # instead of one per chart (~-20k writes a day, estimated). Needs app 0.29 (Range reads).
 
 # ---------------------------------------------------------------------------------------------- 강수 비교
 # Owner 2026-11-28: the Radar Center's own 1 h / 3 h accumulation image (radar.kma.go.kr, 누적) next to KIM, IFS and the

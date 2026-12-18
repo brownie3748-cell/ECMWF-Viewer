@@ -163,9 +163,68 @@ function url(runId, chartId, step) {
   const p = state.m.path.replace("{model}", mod.data_model || mod.id).replace("{run}", runId)
     .replace("{chart}", (mod.chart_prefix || "") + chartId)
     .replace("{step:03d}", String(step).padStart(3, "0"));
+  const v = fr && fr.hr ? "?v=h" : "";      // re-rendered from the 0.1 deg data under the same name: a new URL beats the browser cache
+  // step bundles (2026-12-19): every chart of a step in b_<step>.bin, read with Range requests (bndSrc)
+  if (fr && fr.bnd) return `bnd:${state.base}${p.slice(0, p.lastIndexOf("/") + 1)}b_${pad3(step)}.bin${v}#${(mod.chart_prefix || "") + chartId}`;
   // runs rendered as WebP (2026-11-27 on) say so; older runs keep .png
-  const u = state.base + (fr && fr.ext ? p.replace(/\.png$/, "." + fr.ext) : p);
-  return fr && fr.hr ? u + "?v=h" : u;      // re-rendered from the 0.1 deg data under the same name: a new URL beats the browser cache
+  return state.base + (fr && fr.ext ? p.replace(/\.png$/, "." + fr.ext) : p) + v;
+}
+
+// ------------------------------------------------------------------ step bundles
+// A bundle starts with "WVB1", a uint32 LE header length n and n bytes of JSON {chart: [offset, length]} (offsets
+// from the end of the header). The header of each bundle is read once; each image becomes a blob URL, and only the
+// newest BND_KEEP of those are kept (about 100 KB each).
+const BND_KEEP = 400;
+const bndHead = new Map(), bndBlob = new Map();
+async function bndRange(bu, a, b) {
+  const res = await fetch(bu, { headers: { Range: `bytes=${a}-${b}` } });
+  if (!res.ok) throw new Error("HTTP " + res.status);
+  const buf = new Uint8Array(await res.arrayBuffer());
+  return res.status === 206 ? buf : buf.slice(a, b + 1);     // a server that ignores Range sends the whole file
+}
+function bndHeader(bu) {
+  if (!bndHead.has(bu)) {
+    const p = (async () => {
+      let b = await bndRange(bu, 0, 4095);
+      if (String.fromCharCode(...b.slice(0, 4)) !== "WVB1") throw new Error("bad bundle");
+      const n = new DataView(b.buffer, b.byteOffset).getUint32(4, true);
+      if (b.length < 8 + n) b = await bndRange(bu, 0, 7 + n);
+      return { base: 8 + n, idx: JSON.parse(new TextDecoder().decode(b.slice(8, 8 + n))) };
+    })();
+    bndHead.set(bu, p);
+    p.catch(() => bndHead.delete(bu));
+  }
+  return bndHead.get(bu);
+}
+function bndSrc(u) {
+  let p = bndBlob.get(u);
+  if (p) { bndBlob.delete(u); bndBlob.set(u, p); return p; }      // most recently used last
+  const i = u.lastIndexOf("#"), bu = u.slice(4, i), key = u.slice(i + 1);
+  p = (async () => {
+    const h = await bndHeader(bu), e = h.idx[key];
+    if (!e) throw new Error("no image " + key);
+    const b = await bndRange(bu, h.base + e[0], h.base + e[0] + e[1] - 1);
+    return URL.createObjectURL(new Blob([b], { type: "image/webp" }));
+  })();
+  bndBlob.set(u, p);
+  p.catch(() => bndBlob.delete(u));
+  while (bndBlob.size > BND_KEEP) {
+    const [k, old] = bndBlob.entries().next().value;
+    bndBlob.delete(k);
+    old.then((x) => URL.revokeObjectURL(x), () => {});
+  }
+  return p;
+}
+// Every image goes through setSrc: a plain URL as before, a bundled one once its bytes have arrived.
+function setSrc(img, u) {
+  img.dataset.u = u;
+  if (!u.startsWith("bnd:")) { img.src = u; return; }
+  bndSrc(u).then((b) => { if (img.dataset.u === u) img.src = b; },
+    () => { if (img.dataset.u === u && img.onerror) img.onerror(); });
+}
+function clearSrc(img) {
+  delete img.dataset.u;
+  img.removeAttribute("src");
 }
 function wpshFor(r, step) {
   if (!r.wpsh) return { drawn: false, why: "06·18UTC 런은 선을 그리지 않아요" };
@@ -1049,7 +1108,7 @@ function pump(gen) {
     };
     im.onload = () => done(true);
     im.onerror = () => done(false);
-    im.src = u;
+    setSrc(im, u);
   }
 }
 
@@ -1064,7 +1123,7 @@ function render() {
     updateChartPicker();
     $("valid-kst").textContent = "–";
     $("valid-sub").textContent = `${chartLabel(state.chart)} · ${r.label || ""}`;
-    $("img-base").removeAttribute("src");
+    clearSrc($("img-base"));
     $("img-overlay").hidden = true;
     $("steps").innerHTML = "";
     $("steps-count").textContent = "0";
@@ -1146,8 +1205,8 @@ function showImages(base, overlay, baseUrl, ovUrl, withSpinner, after) {
     if (after) after();
   };
   base.onerror = () => { if (withSpinner) $("loading").hidden = true; setStatus("이미지를 불러오지 못했어요."); };
-  if (base.getAttribute("src") !== baseUrl) base.src = baseUrl; else if (withSpinner) $("loading").hidden = true;
-  if (ovUrl) { overlay.src = ovUrl; overlay.hidden = false; } else { overlay.hidden = true; overlay.removeAttribute("src"); }
+  if (base.dataset.u !== baseUrl) setSrc(base, baseUrl); else if (withSpinner) $("loading").hidden = true;
+  if (ovUrl) { if (overlay.dataset.u !== ovUrl) setSrc(overlay, ovUrl); overlay.hidden = false; } else { overlay.hidden = true; clearSrc(overlay); }
 }
 
 // ------------------------------------------------------------------ time controls
@@ -1212,7 +1271,7 @@ function preloadUrl(u) {
   if (loaded.has(u)) return;
   const im = new Image();
   im.onload = () => { loaded.add(u); if ($("compare-dlg").open) cmpRender(true); };
-  im.src = u;
+  setSrc(im, u);
 }
 const cmpReady = (f) => loaded.has(url(f.run.run, state.chart, f.step));
 

@@ -636,10 +636,22 @@ class Hires(unittest.TestCase):
         self.assertNotIn("hr", site.run_entry(meta))
         self.assertEqual(site.run_entry(dict(meta, hires="ifs01"))["hr"], 1)
 
+    def test_step_bundle(self):
+        from render import encode
+        parts = {"msl": b"a" * 10, "z_msl": b"", "gz500": bytes(range(256))}
+        raw = encode.pack(parts)
+        self.assertEqual(raw[:4], b"WVB1")
+        self.assertEqual(encode.unpack(raw), parts)
+        self.assertEqual(encode.bundle_name(3), "b_003.bin")
+        self.assertTrue(CFG["output"]["bundle"])
+        self.assertEqual(site.run_entry({"run": "2026121900", "steps": [0], "wpsh": None, "bundle": 1})["bnd"], 1)
+        self.assertNotIn("bnd", site.run_entry({"run": "2026121900", "steps": [0], "wpsh": None}))
+
     def test_candidates(self):
-        runs = {"ifs": {"2026121800": {}, "2026121706": {}, "2026121700": {"hr": 1}, "2026121712": {"partial": True},
-                        "2026121612": {}}, "aifs": {"2026121800": {}}}
+        runs = {"ifs": {"2026121800": {"bnd": 1}, "2026121706": {"bnd": 1}, "2026121700": {"hr": 1, "bnd": 1}, "2026121712": {"partial": True, "bnd": 1},
+                        "2026121612": {"bnd": 1}}, "aifs": {"2026121800": {"bnd": 1}}}
         now = dt.datetime(2026, 12, 18, 12)
         self.assertEqual(hires_candidates(CFG, runs, ["ifs", "aifs"], now), [("ifs", C("2026121800"))])   # 06Z, done, partial, old: no
         self.assertEqual(hires_candidates(CFG, runs, ["aifs"], now), [])
+        self.assertEqual(hires_candidates(CFG, {"ifs": {"2026121800": {}}}, ["ifs"], now), [])     # rendered before bundles
         self.assertEqual(hires_candidates(CFG, runs, ["ifs"], dt.datetime(2026, 12, 18, 23, 0))[0], ("ifs", C("2026121800")))

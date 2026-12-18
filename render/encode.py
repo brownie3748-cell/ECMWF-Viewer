@@ -4,6 +4,8 @@ lossless WebP file)."""
 from __future__ import annotations
 
 import io
+import json
+import struct
 import time
 
 from PIL import Image
@@ -23,13 +25,15 @@ def encode(png: bytes, fmt: str, colors: int = 256, webp_quality: int = 85) -> b
         # 2026-11-27: the same 256-colour pixels as png8, stored as lossless WebP: 14 % smaller (measured on 52
         # charts of AIFS 2026112700, +24 h / +240 h: 5.58 -> 4.81 MB, decoded pixels identical)
         q = src.quantize(colors=colors, method=Image.Quantize.FASTOCTREE)
-        q.convert("RGBA" if has_alpha else "RGB").save(buf, format="WEBP", lossless=True, method=4)
+        # quality = 100 (for lossless WebP: compression effort, not quality), 2026-12-19: same pixels, 2.6 % smaller
+        # (measured, 9 IFS charts of 2026121812 +48 h: 1.220 -> 1.188 MB) at the same speed as method 4's default effort
+        q.convert("RGBA" if has_alpha else "RGB").save(buf, format="WEBP", lossless=True, method=4, quality=100)
     elif fmt == "png8":
         # FASTOCTREE also for opaque charts (2026-11-24): MEDIANCUT merged colour-bar bands that cover few pixels
         # (theta-e 333-345 K came out as one or two colours), and was 15 % larger (16 charts of IFS +72 h, measured).
         src.quantize(colors=colors, method=Image.Quantize.FASTOCTREE).save(buf, format="PNG", optimize=True)
     elif fmt == "webp_lossless":
-        src.save(buf, format="WEBP", lossless=True, method=4)
+        src.save(buf, format="WEBP", lossless=True, method=4, quality=100)
     elif fmt == "webp_q":
         src.save(buf, format="WEBP", quality=webp_quality, method=4)
     else:
@@ -51,3 +55,31 @@ def with_ext(path: str, fmt: str) -> str:
     """site.path ends in .png; the file of format fmt (webp8 -> .webp)."""
     stem, dot, _ = path.rpartition(".")
     return f"{stem}.{EXT[fmt]}" if dot else path
+
+
+# A step bundle (2026-12-19): every chart image of one step in one file, b_<step>.bin, so a run costs one R2 write per
+# step instead of one per chart (IFS 00Z: 2.2k -> 85 writes). Layout: b"WVB1", uint32 LE header length n, n bytes of
+# JSON {chart id: [offset, length]} with offsets from the end of the header, then the images. The app reads the
+# header and then one image with HTTP Range requests (r2.dev answers 206, measured 2026-12-18).
+BUNDLE_MAGIC = b"WVB1"
+
+
+def bundle_name(step: int) -> str:
+    return f"b_{step:03d}.bin"
+
+
+def pack(parts: dict[str, bytes]) -> bytes:
+    idx, off = {}, 0
+    for k, b in parts.items():
+        idx[k] = [off, len(b)]
+        off += len(b)
+    head = json.dumps(idx, separators=(",", ":")).encode()
+    return BUNDLE_MAGIC + struct.pack("<I", len(head)) + head + b"".join(parts.values())
+
+
+def unpack(raw: bytes) -> dict[str, bytes]:
+    if raw[:4] != BUNDLE_MAGIC:
+        raise ValueError("not a step bundle")
+    (n,) = struct.unpack("<I", raw[4:8])
+    base = 8 + n
+    return {k: raw[base + o: base + o + ln] for k, (o, ln) in json.loads(raw[8:base]).items()}
