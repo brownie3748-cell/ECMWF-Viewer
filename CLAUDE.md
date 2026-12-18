@@ -1,12 +1,19 @@
 # Working rules
-- Reply in English. Be concise: no greetings, no recap of what you did, no extra suggestions. Default max ~5 lines unless I ask for detail.
-- Code comments, identifiers, commit messages: English. User-facing UI text stays Korean and lives only in app/www (index.html, app.js).
-- Don't scan the project. Read only files I name or that are directly required. Use grep or line ranges instead of reading whole large files.
-- Make targeted edits. Don't rewrite whole files or re-print unchanged code.
-- Don't create docs, READMEs, or extra files unless asked.
-- For changes touching 3+ files, give a 3-line plan and wait for my OK.
-- Keep command output short (head, tail, grep). Don't run builds or tests unless needed.
-- When the task is done, stop.
-- Work on a branch and open a PR; never push to or merge into main.
-- Public repo: never commit secrets, tokens, personal data or screenshots.
-- Label every reported number "measured" or "estimated".
+
+## Replies
+- English, concise, max ~5 lines unless asked. No greetings, recaps or extra suggestions.
+- Label every number "measured" or "estimated".
+
+## Language
+- Comments, identifiers, commits: English.
+- UI text: Korean, only in app/www (index.html, app.js).
+
+## Work
+- Read only named or required files; use grep or line ranges, no project scans.
+- Targeted edits only; no new docs or files unless asked.
+- 3+ files changed: give a 3-line plan, wait for OK.
+- Short command output; run builds/tests only when needed. Stop when done.
+
+## Git
+- Branch + PR; never push to or merge into main.
+- Public repo: no secrets, tokens, personal data or screenshots.
