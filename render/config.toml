@@ -384,6 +384,17 @@ box = { lon_min = 123.0, lon_max = 132.0, lat_min = 32.0, lat_max = 40.0 }   # d
 levels = [925, 850, 700, 500, 300, 200]
 moist_levels = [925, 850, 700, 500, 300, 200]  # dew point where q (or r at 700) is downloaded
 
+[hires]
+# Owner 2026-12-18: a published IFS 00/12Z run is first on the site at 0.25 deg (~+7.6 h after the cycle); once the 0.1 deg files exist
+# (~+9.7 h, measured 2026-11-15) the poll renders the run again from them (model `ifs01`, which is never published itself) and
+# overwrites the IFS images under ifs/<run>/ (same names, so no 0.25 deg image is left and storage stays the same). The run's
+# manifest entry then has hr = 1 (the app adds ?v=h to its image URLs: the browser cache holds the 0.25 deg images for a day).
+# Not replaced: 06/18Z runs, the 강수 비교 maps (cmp*) and the sounding files (snd_*.bin, 0.25 deg).
+pairs = { ifs = "ifs01" }
+max_age_h = 30                  # older runs stay at 0.25 deg: no backfill (each pass is ~2.2k R2 writes and ~4.5 GB of downloads, estimated)
+per_poll = 1                    # one pass per poll job: the next poll (publish group) waits for it
+reserve_min = 45                # a pass is not started in the last 45 minutes of the job's time budget
+
 [gfs]
 # NOAA GFS 0.25 deg (render/gfs.py). NOMADS cuts the read region on the server: ~8.5 MB per step for these fields,
 # ~1.5 s per request (measured, M11 2026-12-17); the AWS bucket is the fallback (global file, byte ranges, ~44 MB).
@@ -462,19 +473,20 @@ id = "ifs"
 label = "IFS 0.25°"
 charts = "all"
 # 00/12Z to +360 h (owner 2026-11-27; measured 2026-11-26: +246..+360 h published, the +360 h file ~30 s after
-# +240 h). 06/18Z stay at +144 h (+150 h: 404). IFS 0.1 deg stops at +240 h (+246 h: 404), so it keeps the base.
+# +240 h). 06/18Z stay at +144 h (+150 h: 404). IFS 0.1 deg also reaches +360 h on 00/12Z (measured 2026-12-18: +360 h 200, +366 h 404).
 override = { data = { max_step_main = 360 } }
 
 [[models]]
 id = "ifs01"
 label = "IFS 0.1°"
-enabled = false                 # owner 2026-12-07: off (not used; 1.54 GB of storage and ~2.5k R2 writes a day, measured / estimated); the poll removes its runs
-charts = ["msl", "snow", "t2m", "gz925", "mfc925", "ept925", "gz850", "mfc850", "ept850", "gz700", "rh700", "ept700", "gz500", "wpsh500",
-          "a_t2m", "a_gz500", "a_t925", "a_t850", "a_t700", "a_ept925", "a_ept850", "a_ept700"]
+enabled = false                 # never published as a model (owner 2026-12-07: off as a separate model, 1.54 GB of storage and ~2.5k R2 writes a day,
+                                # measured / estimated). Since 2026-12-18 it is the 0.1 deg pass of IFS (see [hires]): its images overwrite the IFS ones.
+charts = "all"
 [models.override.data]
 resolution = "0p1"
 grid_deg = 0.1
-run_hours = [0, 12]               # 06/18Z off: R2 Class A budget, ~-2.5k writes/day estimated (owner 2026-12-06)
+run_hours = [0, 12]               # 06/18Z stay 0.25 deg: R2 Class A budget, ~-2.5k writes/day estimated (owner 2026-12-06, 2026-12-18)
+max_step_main = 360               # 0.1 deg has 85 steps to +360 h on 00/12Z (measured 2026-11-14), like the IFS 0.25 deg runs it replaces
 [[models.override.data.groups]]
 levtype = "pl"
 levelist = [1000]
@@ -492,7 +504,7 @@ levelist = [700]
 param = ["gh", "t", "u", "v", "r"]
 [[models.override.data.groups]]
 levtype = "pl"
-levelist = [500]
+levelist = [500, 300, 200]
 param = ["gh", "t", "u", "v"]
 [models.override.domains.default]
 barb_every = 20                 # same spacing in degrees as 8 points at 0.25 deg

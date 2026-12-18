@@ -142,7 +142,8 @@ class _Base:
         """
         files = sorted(p for p in local.rglob("*") if p.is_file())
         new_bytes = sum(p.stat().st_size for p in files)
-        replaced = sum(v for k, v in sizes.items() if k.startswith(prefix))
+        names = {prefix + p.relative_to(local).as_posix() for p in files}
+        replaced = sum(v for k, v in sizes.items() if k.startswith(prefix) and (not keep_others or k in names))
         total_after = sum(sizes.values()) - replaced + new_bytes
         if total_after > self.scfg["max_bytes"]:
             raise StorageCapError(f"upload of {prefix} ({new_bytes / 1e6:.0f} MB) would bring the bucket to "
