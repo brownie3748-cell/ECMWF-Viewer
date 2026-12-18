@@ -26,14 +26,26 @@ def test_gfs_model_config():
     cfg = _cfg()
     assert gfs.is_gfs(cfg) and isinstance(sources.make_sources(cfg), gfs.GfsSource)
     steps = fetch.published_steps(0, cfg)
-    assert steps[:3] == [0, 6, 12] and steps[-1] == 384 and len(steps) == 65
-    assert fetch.tp_window(150, cfg) == 6 and cfg["site"]["retention_runs"] == 6
-    assert cfg["data"]["run_hours"] == [0, 12] and not cfg["site"].get("zoom")
+    assert steps[:3] == [0, 3, 6] and steps[-1] == 384 and len(steps) == 129       # owner 2026-12-19: 3-hourly
+    assert fetch.published_steps(6, cfg) == steps
+    assert fetch.tp_window(150, cfg) == 3 and cfg["site"]["retention_runs"] == 10
+    assert cfg["data"]["run_hours"] == [0, 6, 12, 18] and not cfg["site"].get("zoom")
     assert len(cfg["site"]["charts"]) == 26
 
 
 def test_run_hours_gate():
-    assert gfs.GfsSource(_cfg()).run_complete(dt.datetime(2026, 12, 17, 6)) is None
+    cfg = _cfg()
+    cfg["data"]["run_hours"] = [0, 12]
+    assert gfs.GfsSource(cfg).run_complete(dt.datetime(2026, 12, 17, 6)) is None
+
+
+def test_snow_share_of_3h_window():
+    src = gfs.GfsSource(_cfg())
+    run = dt.datetime(2026, 12, 19, 0)
+    a3, a6 = np.full((2, 2), 0.2, np.float32), np.full((2, 2), 0.5, np.float32)
+    assert np.allclose(src._snow_share(run, 3, a3), 0.2)                  # +3 h: average 0-3 h = the window
+    assert np.allclose(src._snow_share(run, 6, a6), 0.8)                  # 3-6 h = 2 x 0.5 - 0.2
+    assert np.allclose(src._snow_share(run, 12, a6), 0.5)                 # no +9 h: the 6 h share
 
 
 def test_tp_window_from_cache_and_run_start(tmp_path, monkeypatch):
@@ -91,7 +103,7 @@ def test_gefs_config_and_bilinear():
     assert ens.is_ens(cfg) and isinstance(sources.make_sources(cfg), gefs.GefsSource)
     st = ens.steps(cfg, 12)
     assert st[:3] == [0, 6, 12] and st[-1] == 384 and len(st) == 65
-    assert len(cfg["site"]["charts"]) == 18 and cfg["data"]["run_hours"] == [0, 12]
+    assert len(cfg["site"]["charts"]) == 18 and cfg["data"]["run_hours"] == [0, 6, 12, 18]
     assert gefs.member_name(0) == "gec00" and gefs.member_name(7) == "gep07"
     lat, lon = np.array([38.0, 37.5, 37.0]), np.array([126.0, 126.5, 127.0])       # N -> S, like the NOMADS cut
     vals = np.add.outer(lat, lon * 0.0) + lon[None, :] * 10.0

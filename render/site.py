@@ -34,6 +34,8 @@ def run_entry(meta: dict) -> dict:
         e["geom"] = meta["geom"]                     # ENS: plot area per graph, for the app's time bands (app 0.18)
     if meta.get("snd"):
         e["snd"] = 1                                 # snd_<step>.bin sounding files (2026-12-17; app 0.27)
+    if meta.get("bundle"):
+        e["bnd"] = 1                                 # images in b_<step>.bin step bundles (2026-12-19; app 0.29)
     if meta.get("hires"):
         e["hr"] = 1                                  # images re-rendered from the 0.1 deg data (2026-12-18; app adds ?v=h)
     if meta.get("cmp"):

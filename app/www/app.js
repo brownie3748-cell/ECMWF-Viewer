@@ -124,14 +124,20 @@ function runLabel(s) {
   return `${fmtKst(d)} 발표 (${String(d.getUTCHours()).padStart(2, "0")}UTC 런)`;
 }
 
+// 차트 tab: 초단기 elements <-> map charts (owner 2026-11-30: switching keeps the valid time and the nearest element).
+const DFS_TO_MAP = { dfs_tmp: "t2m", dfs_pty: "msl", dfs_sky: "msl", dfs_pcp: "msl", dfs_reh: "t2m", dfs_wsd: "msl" };
+const MAP_TO_DFS = { t2m: "dfs_tmp", a_t2m: "dfs_tmp", msl: "dfs_pcp" };
+// Model buttons in this order (owner 2026-12-19); models not listed follow in manifest order.
+const MODEL_ORDER = ["aifs", "ifs", "gfs", "kimr", "dfs"];
+
 // ------------------------------------------------------------------ manifest helpers
 const M = () => state.m.models.find((x) => x.id === state.model) || state.m.models[0];
 const chartIn = (mod, id) => mod.charts.find((c) => c.id === id && !c.overlay_of);
 const chartDef = (id) => M().charts.find((c) => c.id === id);
 // Ensemble meteogram models (graph charts only): lower model row, own chips, always the newest run.
 const isEns = (mod) => mod.charts.length > 0 && mod.charts.every((c) => c.domain === "graph");
-// Model kinds: map charts, ensemble meteograms (lower row), 강수 비교 sources. Each kind has its own chips.
-const kindOf = (mod) => (mod.kind === "cmp" ? "cmp" : isEns(mod) ? "ens" : "map");
+// Model kinds: map charts, ensemble meteograms (lower row), KMA 초단기 images (dfs), 강수 비교 sources. Each kind has its own chips.
+const kindOf = (mod) => (["dfs", "cmp"].includes(mod.kind) ? mod.kind : isEns(mod) ? "ens" : "map");
 // Main tabs (owner 2026-11-28): 차트 (map models), 그래프 (meteograms; was 앙상블 until 2026-12-07), 강수 비교. Each tab keeps its own view
 // (model, run, valid time, chart) while another tab is open.
 const tabOf = (mod) => ({ ens: "ens", cmp: "cmp" })[kindOf(mod)] || "map";
@@ -163,9 +169,68 @@ function url(runId, chartId, step) {
   const p = state.m.path.replace("{model}", mod.data_model || mod.id).replace("{run}", runId)
     .replace("{chart}", (mod.chart_prefix || "") + chartId)
     .replace("{step:03d}", String(step).padStart(3, "0"));
+  const v = fr && fr.hr ? "?v=h" : "";      // re-rendered from the 0.1 deg data under the same name: a new URL beats the browser cache
+  // step bundles (2026-12-19): every chart of a step in b_<step>.bin, read with Range requests (bndSrc)
+  if (fr && fr.bnd) return `bnd:${state.base}${p.slice(0, p.lastIndexOf("/") + 1)}b_${pad3(step)}.bin${v}#${(mod.chart_prefix || "") + chartId}`;
   // runs rendered as WebP (2026-11-27 on) say so; older runs keep .png
-  const u = state.base + (fr && fr.ext ? p.replace(/\.png$/, "." + fr.ext) : p);
-  return fr && fr.hr ? u + "?v=h" : u;      // re-rendered from the 0.1 deg data under the same name: a new URL beats the browser cache
+  return state.base + (fr && fr.ext ? p.replace(/\.png$/, "." + fr.ext) : p) + v;
+}
+
+// ------------------------------------------------------------------ step bundles
+// A bundle starts with "WVB1", a uint32 LE header length n and n bytes of JSON {chart: [offset, length]} (offsets
+// from the end of the header). The header of each bundle is read once; each image becomes a blob URL, and only the
+// newest BND_KEEP of those are kept (about 100 KB each).
+const BND_KEEP = 400;
+const bndHead = new Map(), bndBlob = new Map();
+async function bndRange(bu, a, b) {
+  const res = await fetch(bu, { headers: { Range: `bytes=${a}-${b}` } });
+  if (!res.ok) throw new Error("HTTP " + res.status);
+  const buf = new Uint8Array(await res.arrayBuffer());
+  return res.status === 206 ? buf : buf.slice(a, b + 1);     // a server that ignores Range sends the whole file
+}
+function bndHeader(bu) {
+  if (!bndHead.has(bu)) {
+    const p = (async () => {
+      let b = await bndRange(bu, 0, 4095);
+      if (String.fromCharCode(...b.slice(0, 4)) !== "WVB1") throw new Error("bad bundle");
+      const n = new DataView(b.buffer, b.byteOffset).getUint32(4, true);
+      if (b.length < 8 + n) b = await bndRange(bu, 0, 7 + n);
+      return { base: 8 + n, idx: JSON.parse(new TextDecoder().decode(b.slice(8, 8 + n))) };
+    })();
+    bndHead.set(bu, p);
+    p.catch(() => bndHead.delete(bu));
+  }
+  return bndHead.get(bu);
+}
+function bndSrc(u) {
+  let p = bndBlob.get(u);
+  if (p) { bndBlob.delete(u); bndBlob.set(u, p); return p; }      // most recently used last
+  const i = u.lastIndexOf("#"), bu = u.slice(4, i), key = u.slice(i + 1);
+  p = (async () => {
+    const h = await bndHeader(bu), e = h.idx[key];
+    if (!e) throw new Error("no image " + key);
+    const b = await bndRange(bu, h.base + e[0], h.base + e[0] + e[1] - 1);
+    return URL.createObjectURL(new Blob([b], { type: "image/webp" }));
+  })();
+  bndBlob.set(u, p);
+  p.catch(() => bndBlob.delete(u));
+  while (bndBlob.size > BND_KEEP) {
+    const [k, old] = bndBlob.entries().next().value;
+    bndBlob.delete(k);
+    old.then((x) => URL.revokeObjectURL(x), () => {});
+  }
+  return p;
+}
+// Every image goes through setSrc: a plain URL as before, a bundled one once its bytes have arrived.
+function setSrc(img, u) {
+  img.dataset.u = u;
+  if (!u.startsWith("bnd:")) { img.src = u; return; }
+  bndSrc(u).then((b) => { if (img.dataset.u === u) img.src = b; },
+    () => { if (img.dataset.u === u && img.onerror) img.onerror(); });
+}
+function clearSrc(img) {
+  delete img.dataset.u;
+  img.removeAttribute("src");
 }
 function wpshFor(r, step) {
   if (!r.wpsh) return { drawn: false, why: "06·18UTC 런은 선을 그리지 않아요" };
@@ -305,12 +370,48 @@ function kstKeyDate(s) {                  // "YYYYMMDDHH" (KST) -> Date
 function issueLabel(product, fc) {        // fc "YYYYMMDDHHMM" KST
   return `${product === "vsrt" ? "초단기예보" : "단기예보"} ${+fc.slice(4, 6)}/${+fc.slice(6, 8)} ${fc.slice(8, 10)}:${fc.slice(10, 12)} 발표`;
 }
+// ------------------------------------------------------------------ 초단기 (KMA forecast images)
+// dfs/index.json (forecast.yml): the newest 초단기예보 issuances and their frames (owner 2026-12-19: a 초단기 button in
+// the 차트 tab; 단기예보 is not fetched any more). One "run" from the current hour (KST) on, each frame from the newest
+// issuance that has it.
+function buildForecastRun(dfs, now) {
+  const base = kstKeyDate(kstKey(now));   // the current hour
+  const r = { run: utcKey(base) + "f", label: "초단기예보", steps: [], urls: {}, srcs: {}, wpsh: null };
+  for (const e of dfs.elements) {
+    const id = "dfs_" + e.id, urls = (r.urls[id] = {}), srcs = (r.srcs[id] = {});
+    for (const iss of dfs.products.vsrt || []) {          // oldest first: a newer issuance replaces its hours
+      for (const ef of iss.frames[e.vsrt] || []) {
+        const step = Math.round((kstKeyDate(ef) - base) / 3600e3);
+        if (step < 0) continue;
+        urls[step] = `${state.base}dfs/vsrt/${iss.fc}/${e.vsrt}_${ef}.png`;
+        srcs[step] = issueLabel("vsrt", iss.fc);
+      }
+    }
+  }
+  r.steps = [...new Set(Object.values(r.urls).flatMap((u) => Object.keys(u).map(Number)))].sort((a, b) => a - b);
+  return r;
+}
+async function addForecastModel(m) {
+  try {
+    const res = await fetch(state.base + "dfs/index.json?t=" + Date.now(), { cache: "no-store" });
+    if (!res.ok) return;
+    const dfs = await res.json();
+    const r = buildForecastRun(dfs, new Date());
+    if (!r.steps.length) return;
+    m.models.push({ id: "dfs", kind: "dfs", label: "초단기", attribution: dfs.attribution, latest: null, runs: [r],
+                    charts: dfs.elements.filter((e) => e.vsrt).map((e) => ({ id: "dfs_" + e.id, title: e.label, domain: "dfs" })) });
+  } catch (e) {
+    console.warn("초단기 자료 없음", e);    // the other models work without it
+  }
+}
+
 // ------------------------------------------------------------------ 강수 비교 (radar vs models vs 예보)
 // compare/index.json (forecast.yml): the Radar Center's 1 h / 3 h accumulation images and the KMA forecast-grid maps
 // per issuance, for the last hours (KST). Model maps (cmp<window>_<step>) are in each run (manifest r.cmp). Every
 // source becomes one model of kind "cmp" with runs whose urls are keyed by step; the valid time is kept when the
 // source changes, so 레이더 -> KIM shows the same hour.
-const CMP_SOURCES = [["radar", "레이더"], ["kimr", "KIM"], ["ifs", "IFS"], ["shrt", "단기"], ["vsrt", "초단기"]];
+// Button order (owner 2026-12-19): 레이더, IFS, GFS, KIM, 초단기 (단기 left out)
+const CMP_SOURCES = [["radar", "레이더"], ["ifs", "IFS"], ["gfs", "GFS"], ["kimr", "KIM"], ["vsrt", "초단기"]];
 const pad3 = (n) => String(n).padStart(3, "0");
 const nowHm = (tm) => `${+tm.slice(8, 10)}:${tm.slice(10, 12)}`;          // "202611290030" -> "0:30"
 function nowRange(tm, w) {                                                 // KST "23:30~0:30"
@@ -387,7 +488,7 @@ function buildCompareModels(m, idx, now) {
     model(mid, label, mod.attribution, runs);
   }
   // KMA forecast issuances (초단기 at HH:30: the run is the hour before, the label tells the issue time)
-  for (const p of ["shrt", "vsrt"]) {
+  for (const p of ["vsrt"]) {
     const runs = Object.entries((idx.forecast || {})[p] || {}).sort().map(([fc, ent]) => {
       const t0 = kstKeyDate(fc.slice(0, 10));
       const rr = { run: utcKey(t0) + "f" + p, label: issueLabel(p, fc), urls: {}, wpsh: null,
@@ -525,6 +626,7 @@ async function init(keepView, toLatest) {
     const prev = state.m && run() ? run().run : null;
     const prevValid = state.m && prev ? currentValid() : null;
     state.m = await loadManifest();
+    await addForecastModel(state.m);
     await addCompareModels(state.m);
     await addGraphModels(state.m);
     await loadObs();
@@ -547,6 +649,8 @@ async function refreshLive() {
   try {
     const m = await loadManifest();
     if (m.generated_utc === state.m.generated_utc) return;
+    const dfs = state.m.models.find((x) => x.kind === "dfs");
+    if (dfs) m.models.push(dfs);                // 초단기 has its own index (forecast.yml), kept as it is
     m.models.push(...buildCompareModels(m, state.cmpIndex, state.cmpNow));   // model maps of the new runs, same radar hours
     m.models.push(...(state.graphModels || []));               // KIMG / KIML graphs: their own index (tcomp.yml)
     const prev = run() ? run().run : null;
@@ -717,15 +821,17 @@ function selectMain(tab) {
   const want = v ? v.model : localStorage.getItem("model_" + tab);
   const def = mods.find((x) => x.id === state.m.default_model) || mods[0];
   const id = mods.some((x) => x.id === want) ? want : def.id;
-  // 강수 비교 -> 차트 (owner 2026-12-07): open the model and run picked there, at the same valid time (단기 / 초단기
-  // are not map models: no jump)
+  // 강수 비교 -> 차트 (owner 2026-12-07): open the model and run picked there, at the same valid time; 초단기 opens the
+  // 초단기 images on 강수량 when the 차트 tab had no 초단기 element yet
   const from = state.views.cmp && state.views.cmp.model;
   if (tab === "map" && leaving === "cmp" && from && from.startsWith("cmp_") && from !== "cmp_radar" && state.views.cmp.run) {
-    const src = from.slice(4);
-    const target = state.m.models.find((x) => x.id === src && x.runs.length);
+    const src = from.slice(4), fc = src === "vsrt";
+    const target = state.m.models.find((x) => (fc ? x.kind === "dfs" : x.id === src) && x.runs.length);
     if (target) {
-      if (v) state.chart = v.chart;
-      selectModel(target.id, state.views.cmp.run, state.views.cmp.valid);
+      if (v && chartIn(target, v.chart)) state.chart = v.chart;
+      else if (fc && chartIn(target, "dfs_pcp")) state.chart = "dfs_pcp";
+      else if (v) state.chart = v.chart;
+      selectModel(target.id, fc ? target.runs[0].run : state.views.cmp.run, state.views.cmp.valid);
       return;
     }
   }
@@ -746,7 +852,11 @@ function buildModels() {
   $("ens-models").innerHTML = "";
   $("cmp-models").innerHTML = "";
   ENS_GROUPS.forEach(([g, label]) => $("ens-models").appendChild(ensRow(g, label)));
-  state.m.models.forEach((mod) => {
+  const rank = (mod) => {
+    const i = mod.kind === "cmp" ? CMP_SOURCES.findIndex(([k]) => "cmp_" + k === mod.id) : MODEL_ORDER.indexOf(mod.id);
+    return i < 0 ? 99 : i;
+  };
+  state.m.models.slice().sort((a, b) => rank(a) - rank(b)).forEach((mod) => {   // stable: unlisted keep their order
     if (isEns(mod)) return;
     const nav = mod.kind === "cmp" ? $("cmp-models") : $("models");
     const b = document.createElement("button");
@@ -757,6 +867,13 @@ function buildModels() {
       if (mod.id === state.model || b.disabled) return;
       stop();
       if (isEns(mod)) selectModel(mod.id, null, null, false);     // meteograms: newest run
+      else if (mod.kind === "dfs") {               // map -> 초단기: the nearest element, same valid time
+        if (kindOf(M()) === "map") {
+          const want = MAP_TO_DFS[state.chart] || localStorage.getItem("chart_dfs") || "dfs_pcp";
+          if (chartIn(mod, want)) state.chart = want;
+        }
+        selectModel(mod.id, null, isEns(M()) ? null : currentValid(), false);
+      }
       // 강수 비교: the same valid hour in the newest run of the new source that has it
       // 강수 비교: the run last picked for this source if it has the valid hour, else the newest that has it
       else if (mod.kind === "cmp") {
@@ -768,6 +885,13 @@ function buildModels() {
       // from another map model: keep the run and valid time; from a graph: the newest run (owner 2026-11-27:
       // AIFS-ENS 18Z -> AIFS stayed on 18Z although 00Z was there)
       else if (kindOf(M()) === "map") selectModel(mod.id, run() ? run().run : null, currentValid(), true);
+      // 초단기 -> map (owner 2026-11-30): the matching chart, on the newest run that has the same valid time
+      else if (kindOf(M()) === "dfs") {
+        const want = DFS_TO_MAP[state.chart];
+        const v = currentValid();
+        if (want && chartIn(mod, want)) state.chart = want;
+        selectModel(mod.id, null, v, true);
+      }
       else selectModel(mod.id, null, null, false);
     };
     nav.appendChild(b);
@@ -1049,7 +1173,7 @@ function pump(gen) {
     };
     im.onload = () => done(true);
     im.onerror = () => done(false);
-    im.src = u;
+    setSrc(im, u);
   }
 }
 
@@ -1057,20 +1181,21 @@ function pump(gen) {
 let gridKey = "";
 function render() {
   const r = run();
-  $("run").classList.toggle("latest", state.runIdx === M().runs.length - 1);
+  $("run").classList.toggle("latest", M().kind !== "dfs" && state.runIdx === M().runs.length - 1);
   const steps = stepsFor(r, state.chart);
   if (!steps.length) {                       // e.g. a 강수 비교 source without frames yet
     updateModels();
     updateChartPicker();
     $("valid-kst").textContent = "–";
     $("valid-sub").textContent = `${chartLabel(state.chart)} · ${r.label || ""}`;
-    $("img-base").removeAttribute("src");
+    clearSrc($("img-base"));
     $("img-overlay").hidden = true;
     $("steps").innerHTML = "";
     $("steps-count").textContent = "0";
     gridKey = "";
     setStatus(isEns(M()) ? "이 런에는 이 그래프가 없어요. 다른 런을 골라 주세요."
-      : "이 런에는 이 차트가 없어요. 다른 런을 골라 주세요.");
+      : M().kind !== "dfs" ? "이 런에는 이 차트가 없어요. 다른 런을 골라 주세요."
+      : "이 요소의 초단기예보 그림이 아직 없어요. 잠시 뒤 ⟳ 를 눌러 주세요.");
     return;
   }
   if (/^이 (방식의|런에는)/.test($("status").textContent)) setStatus("");
@@ -1098,7 +1223,7 @@ function render() {
   const ens = isEns(M());                     // meteogram: one image per run, the play bar moves through the runs
   ["controls", "slider", "steps-card"].forEach((id) => { $(id).hidden = false; });
   $("toggles").hidden = ens || M().kind === "cmp";      // no WPSH line
-  $("compare").hidden = ens || M().kind === "cmp";   // 그래프: the play bar steps through runs (owner 2026-12-07)
+  $("compare").hidden = ens || ["dfs", "cmp"].includes(M().kind);   // 그래프: the play bar steps through runs (owner 2026-12-07)
   $("compare").textContent = ens ? "과거 런 비교" : "과거 런 비교 (같은 시각)";
   // meteogram: the end of the forecast ("12/11(금) 3시까지"); older manifests without end_step: the run time
   $("valid-kst").textContent = ens && r.end_step != null ? `${fmtKst(addH(parseRun(r.run), r.end_step))}까지`
@@ -1146,8 +1271,8 @@ function showImages(base, overlay, baseUrl, ovUrl, withSpinner, after) {
     if (after) after();
   };
   base.onerror = () => { if (withSpinner) $("loading").hidden = true; setStatus("이미지를 불러오지 못했어요."); };
-  if (base.getAttribute("src") !== baseUrl) base.src = baseUrl; else if (withSpinner) $("loading").hidden = true;
-  if (ovUrl) { overlay.src = ovUrl; overlay.hidden = false; } else { overlay.hidden = true; overlay.removeAttribute("src"); }
+  if (base.dataset.u !== baseUrl) setSrc(base, baseUrl); else if (withSpinner) $("loading").hidden = true;
+  if (ovUrl) { if (overlay.dataset.u !== ovUrl) setSrc(overlay, ovUrl); overlay.hidden = false; } else { overlay.hidden = true; clearSrc(overlay); }
 }
 
 // ------------------------------------------------------------------ time controls
@@ -1212,7 +1337,7 @@ function preloadUrl(u) {
   if (loaded.has(u)) return;
   const im = new Image();
   im.onload = () => { loaded.add(u); if ($("compare-dlg").open) cmpRender(true); };
-  im.src = u;
+  setSrc(im, u);
 }
 const cmpReady = (f) => loaded.has(url(f.run.run, state.chart, f.step));
 

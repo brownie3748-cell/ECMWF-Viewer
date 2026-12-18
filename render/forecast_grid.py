@@ -152,7 +152,8 @@ def run(cfg: dict, st, prev: dict, hours: list[dt.datetime], sizes: dict) -> tup
     out: dict = {}
     lines, new, stopped = [], 0, False
     ext = encode.EXT[cfg["output"]["format"]]
-    for product in PRODUCTS:
+    active = [p for p in PRODUCTS if p in fcfg]       # owner 2026-12-19: 초단기 only (단기 left out of 강수 비교)
+    for product in active:
         out[product] = {}
         for fc in issuances(cfg, product, hours):
             fcs = f"{fc:%Y%m%d%H%M}"
@@ -204,14 +205,14 @@ def run(cfg: dict, st, prev: dict, hours: list[dt.datetime], sizes: dict) -> tup
             for fcs, e in prev.get(product, {}).items():
                 out[product].setdefault(fcs, e)
             break
-    for product in PRODUCTS:
+    for product in active:
         out.setdefault(product, dict(prev.get(product, {})) if stopped else {})
-    # issuances that left the window: delete their frames and grids
-    gone = [p for p in PRODUCTS for fcs in prev.get(p, {}) if fcs not in out.get(p, {})]
+    # issuances that left the window (or a product no longer drawn): delete their frames and grids
+    gone = [p for p in prev for fcs in prev.get(p, {}) if fcs not in out.get(p, {})]
     if gone and not stopped:
-        for product in PRODUCTS:
+        for product in prev:
             for fcs in prev.get(product, {}):
-                if fcs not in out[product]:
+                if fcs not in out.get(product, {}):
                     for pre in (f"{c['prefix']}fcst/{product}/{fcs}/", f"{c['prefix']}grid/{product}/{fcs}/"):
                         st.delete_prefix(pre, sizes)
     st.put_bytes(usage_key(day), __import__("json").dumps(usage).encode(), "no-cache")

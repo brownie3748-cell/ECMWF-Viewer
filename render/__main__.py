@@ -376,6 +376,8 @@ def hires_candidates(cfg, runs, mine, now=None) -> list[tuple[str, dt.datetime]]
         hours = config.for_model(cfg, hid)["data"].get("run_hours", [0, 6, 12, 18])
         for rs, e in runs.get(mid, {}).items():
             c = dt.datetime.strptime(rs, "%Y%m%d%H")
+            if bool(e.get("bnd")) != bool(cfg["output"].get("bundle")):
+                continue                     # rendered before / after step bundles: the new images would not fit it
             if e.get("hr") or e.get("partial") or c.hour not in hours or (now - c).total_seconds() > h["max_age_h"] * 3600:
                 continue
             out.append((c, mid))
@@ -407,8 +409,11 @@ def _hires_pass(args, cfg, st, ready, runs, mine, sizes, work, stage, t_start) -
                     or old.get("hourly_steps", []) != hmeta.get("hourly_steps", []):
                 raise RuntimeError("0.1 deg render does not match the stored run (steps)")
             rdir = stage / hid / rs
+            if bool(old.get("bundle")) != bool(hmeta.get("bundle")):
+                raise RuntimeError("0.1 deg render does not match the stored run (step bundles)")
+            keep = ".bin" if hmeta.get("bundle") else "." + old.get("ext", "png")
             for p in rdir.rglob("*"):          # images only: soundings and the 강수 비교 maps stay as published
-                if p.is_file() and p.suffix != "." + old.get("ext", "png"):
+                if p.is_file() and (p.suffix != keep or p.name.startswith("snd_")):
                     p.unlink()
             up = st.upload_dir(rdir, f"{mid}/{rs}/", sizes, keep_others=True)
             old.update({"hires": hid, "wpsh": hmeta["wpsh"], "hires_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -647,16 +652,26 @@ def cmd_latest(args, cfg):
     sys.exit("no complete run found")
 
 
+def cmd_dfs(args, cfg):
+    """KMA forecast images (차트 tab, 초단기 chip): fetch new issuances, upload, prune, write dfs/index.json."""
+    from . import dfs
+    st = store_mod.open_store(cfg, args.store)
+    use_own_counter(st, "dfs")                       # own counter file; the limit counts the other jobs too
+    lines = ["## KMA forecast images (초단기)", ""]
+    try:
+        lines += dfs.run(cfg, st, force=args.force)
+    finally:
+        st.save_ops()
+        _summary("\n".join(lines))
+
+
 def cmd_compare(args, cfg):
     """강수 비교: radar accumulation frames and KMA forecast-grid frames for the last hours (compare/index.json)."""
     from . import compare
     st = store_mod.open_store(cfg, args.store)
-    use_own_counter(st, "dfs")                       # runs in forecast.yml: keeps the counter file name of the former 예보 job
+    use_own_counter(st, "dfs")                       # runs in forecast.yml after `dfs`: the same counter file
     lines = ["## 강수 비교 (radar / forecast frames)", ""]
     try:
-        gone = st.list_sizes("dfs/")                 # the 예보 tab was removed (owner 2026-12-17): drop its images once
-        if gone:
-            lines.append(f"- removed {st.delete_prefix('dfs/', gone)} objects of the former 예보 tab (dfs/)")
         lines += compare.run(cfg, st)
     finally:
         st.save_ops()
@@ -765,6 +780,9 @@ def main(argv=None):
     p = sub.add_parser("latest", help="print the newest complete run")
     p.add_argument("--model", default="ifs")
     p.add_argument("--main-only", action="store_true", help="00/12Z runs only")
+    p = sub.add_parser("dfs", help="KMA forecast images (초단기) for the 차트 tab")
+    p.add_argument("--store", default="r2", help="r2 (credentials from env) or local:<dir>")
+    p.add_argument("--force", action="store_true", help="fetch the newest issuance even if published")
     p = sub.add_parser("compare", help="강수 비교: radar accumulation + KMA forecast-grid frames (compare/)")
     p.add_argument("--store", default="r2", help="r2 (credentials from env) or local:<dir>")
     p = sub.add_parser("radar-now", help="강수 비교: the newest 1 h / 3 h radar accumulation (compare/now.json)")
@@ -780,7 +798,7 @@ def main(argv=None):
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     cfg = config.load(args.config)
-    {"poll": cmd_poll, "render-run": cmd_render_run, "latest": cmd_latest, "compare": cmd_compare,
+    {"poll": cmd_poll, "render-run": cmd_render_run, "latest": cmd_latest, "dfs": cmd_dfs, "compare": cmd_compare,
      "radar-now": cmd_radar_now, "tcomp": cmd_tcomp, "kimgraph": cmd_kimgraph, "sonde": cmd_sonde, "clim": cmd_clim}[args.cmd](args, cfg)
 
 

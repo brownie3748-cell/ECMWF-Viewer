@@ -112,15 +112,12 @@ class ForecastGrid(unittest.TestCase):
 
     def test_issuances_and_urls(self):
         hours = [dt.datetime(2026, 11, 28, 23) - dt.timedelta(hours=i) for i in range(24)][::-1]
-        sh = forecast_grid.issuances(CFG, "shrt", hours)
-        self.assertTrue(all(f.hour in (2, 5, 8, 11, 14, 17, 20, 23) for f in sh))
+        self.assertNotIn("shrt", CFG["compare"]["forecast"])           # 단기 left out of 강수 비교 (owner 2026-12-19)
         vs = forecast_grid.issuances(CFG, "vsrt", hours)
         self.assertTrue(all(f.minute == 30 for f in vs))
         self.assertEqual(len(forecast_grid.valid_hours(CFG, "vsrt", vs[-1], hours)), 1)
         u = forecast_grid.url(CFG, "vsrt", dt.datetime(2026, 11, 28, 22, 30), dt.datetime(2026, 11, 28, 23))
         self.assertIn("nph-dfs_vsrt_grd?tmfc=202611282230&tmef=2026112823&vars=RN1", u)
-        u = forecast_grid.url(CFG, "shrt", dt.datetime(2026, 11, 28, 20), dt.datetime(2026, 11, 28, 23))
-        self.assertIn("nph-dfs_shrt_grd?tmfc=2026112820&tmef=2026112823&vars=PCP", u)
 
     def test_run_sums_windows_and_indexes(self):
         hours = [dt.datetime(2026, 11, 28, 23) - dt.timedelta(hours=i) for i in range(3)][::-1]
@@ -131,7 +128,12 @@ class ForecastGrid(unittest.TestCase):
                 mock.patch.object(forecast_grid, "frame", lambda c, p, fc, ef, w, acc: acc.tobytes()[:8] +
                                   np.float32(np.nanmax(acc)).tobytes()):
             st = store_mod.LocalStore(CFG, t)
-            lines, out = forecast_grid.run(CFG, st, {}, hours, {})
+            old = "compare/fcst/shrt/202611282000/3h_2026112823.webp"      # a 단기 frame from before 2026-12-19
+            st.put_bytes(old, b"x", "no-cache")
+            sizes = st.list_sizes()
+            lines, out = forecast_grid.run(CFG, st, {"shrt": {"202611282000": {"3": ["2026112823"]}}}, hours, sizes)
+            self.assertNotIn("shrt", out)
+            self.assertIsNone(st.get_bytes(old))                            # 단기 frames deleted
             vs = out["vsrt"]["202611282030"]
             self.assertEqual(vs["1"], ["2026112821", "2026112822", "2026112823"])
             self.assertEqual(vs["3"], ["2026112823"])                # 21-23 h, all after 20:30
