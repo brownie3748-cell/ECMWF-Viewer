@@ -158,6 +158,9 @@ class EnsSource:
         self.session = requests.Session()
 
     def url(self, source: str, run: dt.datetime, step: int, typ: str, ext: str) -> str:
+        if typ == "det":                     # the deterministic forecast of the same run (ens.det_line)
+            return (f"{URLS[source]}/{run:%Y%m%d}/{run:%H}z/{self.cfg['data']['model']}/0p25/oper/"
+                    f"{run:%Y%m%d%H}0000-{step}h-oper-fc.{ext}")
         return (f"{URLS[source]}/{run:%Y%m%d}/{run:%H}z/{self.cfg['data']['model']}/0p25/enfo/"
                 f"{run:%Y%m%d%H}0000-{step}h-enfo-{typ}.{ext}")
 
@@ -195,7 +198,9 @@ class EnsSource:
         for src in self.order:
             try:
                 out: dict = {p["id"]: {k: {} for k in KEYS} for p in pts}
-                for typ in self.e["files"]:          # AIFS-ENS: cf + pf files; IFS ENS: one "ef" file
+                # AIFS-ENS: cf + pf files; IFS ENS: one "ef" file (no control at 0.25 deg) and, as member 0, the
+                # IFS 0.25 deg forecast of the same run (owner 2026-12-19, ens.det_line)
+                for typ in self.e["files"] + (["det"] if self.e.get("det_line") else []):
                     idx = self.session.get(self.url(src, run, step, typ, "index"), timeout=TIMEOUT)
                     idx.raise_for_status()
                     msgs = [json.loads(x) for x in idx.text.splitlines() if x.strip()]
@@ -220,7 +225,7 @@ class EnsSource:
                             vals = eccodes.codes_get_values(h)
                         finally:
                             eccodes.codes_release(h)
-                        member = 0 if m.get("type") == "cf" else int(m.get("number", 0))
+                        member = 0 if typ == "det" or m.get("type") == "cf" else int(m.get("number", 0))
                         for pt in pts:
                             out[pt["id"]][key][member] = conv(bilinear(
                                 vals, g["Ni"], g["Nj"], pt["lat"], pt["lon"], g["latitudeOfFirstGridPointInDegrees"],
@@ -265,7 +270,7 @@ def plume(cfg: dict, run: dt.datetime, series: dict, name: str, chart: str = "pl
             ax.fill_between(x, np.nanpercentile(pf, 10, axis=0), np.nanpercentile(pf, 90, axis=0),
                             color="#7fb3e6", alpha=0.35, lw=0, label="10-90 %")
             if 0 in members:
-                ax.plot(x, a[members.index(0)], color="#1f5fbf", lw=1.4, label="control")
+                ax.plot(x, a[members.index(0)], color="#1f5fbf", lw=1.4, label=e.get("det_line") or "control")
             ax.plot(x, np.nanmean(pf, axis=0), color="k", lw=2.0, label="mean")
         if clim and key in ("z500", "t850"):              # ERA5 1990-2019 at the valid times
             cv = clim_mod.era5_at(clim, key, [run + dt.timedelta(hours=s) for s in ks])
@@ -305,7 +310,7 @@ def plume(cfg: dict, run: dt.datetime, series: dict, name: str, chart: str = "pl
     axes[-1].set_xlabel("valid time (KST, 00 KST ticks)")
     mem = {m for s in st for m in series[s].get(panels[0][0], {})}
     n = len(mem - {0})
-    ctl = " + control" if 0 in mem else ""
+    ctl = (f" + {e['det_line']}" if e.get("det_line") else " + control") if 0 in mem else ""
     head = (f"{name} " + ", ".join(lbl for _, lbl in panels) + "   deterministic" if mem == {0}
             else f"{e[title_key].format(name=name)}   {n} members{ctl}")
     fig.suptitle(f"{head}\n"

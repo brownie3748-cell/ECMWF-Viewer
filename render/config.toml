@@ -610,6 +610,8 @@ model = "ifs"
 run_hours = [0, 12]                # 06/18Z runs stop at +144 h (measured): 00/12Z only, to +360 h
 [models.override.ens]
 files = ["ef"]                     # one file per step, 50 members, no control at 0.25 deg (measured 2026-11-25)
+det_line = "IFS 0.25"              # owner 2026-12-19: the IFS 0.25 deg forecast of the run drawn where the control would be
+                                   # (oper files, same steps: 3-hourly to 144 h, then 6-hourly to 360 h)
 max_step_short = 144
 switch_h = 144
 every_h_long = 6
@@ -638,7 +640,7 @@ title_rain = "{name} 850 / 925hPa Equivalent Potential Temperature, 6h Precipita
 ref_lines = { t850 = [[0.0, 1.0], [-8.0, 0.4]], t2m = [[0.0, 1.0]], z500 = [[5880.0, 0.5, "#e00000"], [5400.0, 0.5, "#1f4fd0"]], te850 = [[333.0, 0.5, "#e00000"], [279.0, 0.5, "#1f4fd0"]], te925 = [[333.0, 0.5, "#e00000"], [279.0, 0.5, "#1f4fd0"]] }
 [models.override.site]
 retention_runs = 5              # 2.5 days of 00/12Z runs (owner 2026-12-19)
-render_version = 3              # 3: 5880 / 5400 gpm lines; 2: 500 hPa height panel (owner 2026-11-25)
+render_version = 4              # 4: IFS 0.25 line (det_line); 3: 5880 / 5400 gpm lines; 2: 500 hPa height panel (owner 2026-11-25)
 [models.override.style]
 model_label = "ECMWF IFS ENS 0.25deg"
 credit = "Adapted from 'ECMWF IFS 15-day Ensemble Forecast Data' by ECMWF, CC BY 4.0 (https://data.ecmwf.int/forecasts/). Modified: point values extracted and plotted."
