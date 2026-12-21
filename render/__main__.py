@@ -11,7 +11,7 @@ import pathlib
 import sys
 import time
 
-from . import config, fetch, kim, pipeline, site
+from . import config, encode, fetch, kim, pipeline, site
 from . import sources as sources_mod
 from . import store as store_mod
 
@@ -411,6 +411,12 @@ def _hires_pass(args, cfg, st, ready, runs, mine, sizes, work, stage, t_start) -
             rdir = stage / hid / rs
             if bool(old.get("bundle")) != bool(hmeta.get("bundle")):
                 raise RuntimeError("0.1 deg render does not match the stored run (step bundles)")
+            if hmeta.get("bundle") and old.get("snd") == 2:      # the 0.25 deg soundings live inside the bundles: carry them over
+                for p in rdir.glob("b_*.bin"):
+                    raw = st.get_bytes(f"{mid}/{rs}/{p.name}")
+                    snd = encode.unpack(raw).get("snd") if raw else None
+                    if snd:
+                        p.write_bytes(encode.pack(dict(encode.unpack(p.read_bytes()), snd=snd)))
             keep = ".bin" if hmeta.get("bundle") else "." + old.get("ext", "png")
             for p in rdir.rglob("*"):          # images only: soundings and the 강수 비교 maps stay as published
                 if p.is_file() and (p.suffix != keep or p.name.startswith("snd_")):

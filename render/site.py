@@ -33,7 +33,7 @@ def run_entry(meta: dict) -> dict:
     if meta.get("geom"):
         e["geom"] = meta["geom"]                     # ENS: plot area per graph, for the app's time bands (app 0.18)
     if meta.get("snd"):
-        e["snd"] = 1                                 # snd_<step>.bin sounding files (2026-12-17; app 0.27)
+        e["snd"] = 2 if meta["snd"] == 2 else 1      # 1: snd_<step>.bin files (2026-12-17; app 0.27); 2: "snd" part of the step bundle
     if meta.get("bundle"):
         e["bnd"] = 1                                 # images in b_<step>.bin step bundles (2026-12-19; app 0.29)
     if meta.get("hires"):

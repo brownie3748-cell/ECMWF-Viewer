@@ -97,6 +97,9 @@ class AppGeometry(unittest.TestCase):
         res = [{"step": 0, "images": 1, "bytes": 1, "wpsh": None, "snd": 100, "charts": []}]
         ifs = config.for_model(CFG, "ifs")
         self.assertEqual(pipeline.run_summary(ifs, dt.datetime(2026, 12, 17), res)["snd"], 1)
+        res[0]["snd_in_bundle"] = True                       # 2026-12-21: sounding inside the step bundle
+        self.assertEqual(pipeline.run_summary(ifs, dt.datetime(2026, 12, 17), res)["snd"], 2)
+        self.assertEqual(site.run_entry({"run": "2026122100", "steps": [0], "wpsh": None, "snd": 2})["snd"], 2)
 
 
 if __name__ == "__main__":

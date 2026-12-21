@@ -1528,13 +1528,22 @@ function sndAvailable() {                    // the picture on screen supports a
   const ch = mod.charts.find((c) => c.id === state.chart), map = ch && sc.maps[ch.domain];
   return map ? { sc, map, r, mod, domain: ch.domain } : null;
 }
-async function sndLoad(model, runId, step) {
+async function sndLoad(model, runId, step, r) {
   const key = `${model}/${runId}/${step}`;
   if (!sndCache.has(key)) {
     sndCache.set(key, (async () => {
-      const res = await fetch(`${state.base}${model}/${runId}/snd_${pad3(step)}.bin`);
-      if (!res.ok) throw new Error("HTTP " + res.status);
-      const buf = new Uint8Array(await res.arrayBuffer());
+      let buf = null;
+      if (r && r.snd === 2 && r.bnd) {            // 2026-12-21: the sounding is the "snd" part of the step bundle
+        try {
+          const bu = `${state.base}${model}/${runId}/b_${pad3(step)}.bin${r.hr ? "?v=h" : ""}`, h = await bndHeader(bu), e = h.idx.snd;
+          if (e) buf = await bndRange(bu, h.base + e[0], h.base + e[0] + e[1] - 1);
+        } catch (err) { buf = null; }             // a step rendered before the switch: snd_<step>.bin below
+      }
+      if (!buf) {
+        const res = await fetch(`${state.base}${model}/${runId}/snd_${pad3(step)}.bin`);
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        buf = new Uint8Array(await res.arrayBuffer());
+      }
       if (String.fromCharCode(...buf.slice(0, 4)) !== "SND1") throw new Error("bad file");
       const dv = new DataView(buf.buffer, buf.byteOffset), nv = dv.getUint16(4, true), ny = dv.getUint16(6, true), nx = dv.getUint16(8, true);
       const raw = new Uint8Array(await new Response(new Blob([buf.slice(10)]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer());
@@ -2036,7 +2045,7 @@ async function sndUpdate() {                  // (re)load what the window shows
       const gone = { key: sm.id, name: sm.name, tcol: sm.t, dcol: sm.td, err: "" };
       if (!pick) return { ...gone, err: `이 시각 자료가 없어요${sm.id !== "ifs" ? ` (${sm.name}는 6시간 간격)` : ""}` };
       try {
-        const pr = sndProfile(S.sc, await sndLoad(sm.id, pick.r.run, pick.step), cell.i, cell.j);
+        const pr = sndProfile(S.sc, await sndLoad(sm.id, pick.r.run, pick.step, pick.r), cell.i, cell.j);
         if (!pr) throw new Error("no data");
         return { key: sm.id, name: sm.name, tcol: sm.t, dcol: sm.td, dash: sm.dash, pts: [{ p: pr.sp, t: pr.t2, td: pr.td2, u: pr.u10, v: pr.v10 }, ...pr.lev], pr, an: analyse(pr) };
       } catch (e) { console.warn("단열선도", e); return { ...gone, err: "불러오지 못했어요" }; }
