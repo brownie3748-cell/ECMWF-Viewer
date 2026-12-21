@@ -25,8 +25,8 @@ KST = dt.timedelta(hours=9)
 
 
 def _ens_points(cfg: dict) -> list[dict]:
-    from . import config as config_mod
-    return config_mod.for_model(cfg, cfg["tcomp"]["cities_from"])["ens"]["points"]
+    """The graph cities (also from a config already reduced to one model, as the render workers have it)."""
+    return next(m for m in cfg["models"] if m["id"] == cfg["tcomp"]["cities_from"])["override"]["ens"]["points"]
 
 
 # ------------------------------------------------------------------ observations
@@ -47,7 +47,8 @@ def _hour_rows(text: str) -> dict[int, float]:
     return out
 
 
-def fetch_hour(cfg: dict, session, hour_kst: dt.datetime) -> dict[int, float] | None:
+def fetch_hour(cfg: dict, session, hour_kst: dt.datetime, parse=_hour_rows) -> dict | None:
+    """One hour of every ASOS station, read by `parse` ({stn: value}); None when the hub does not answer."""
     key = os.environ.get("KMA_APIHUB_KEY", "")
     if not key:
         raise RuntimeError("KMA_APIHUB_KEY is not set")
@@ -56,7 +57,7 @@ def fetch_hour(cfg: dict, session, hour_kst: dt.datetime) -> dict[int, float] | 
         try:
             r = session.get(u, timeout=cfg["tcomp"]["timeout_s"])
             if r.status_code == 200:
-                rows = _hour_rows(r.content.decode("utf-8", "replace"))
+                rows = parse(r.content.decode("utf-8", "replace"))
                 if rows:
                     return rows
             log.warning("ASOS %s: HTTP %s %r", f"{hour_kst:%m%d%H}", r.status_code, r.content[:80])

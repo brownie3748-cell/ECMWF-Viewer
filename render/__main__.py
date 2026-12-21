@@ -136,9 +136,6 @@ def _resumable(mcfg, st, mid, c) -> bool:
     return bool(st.get_json(f"{mid}/{c:%Y%m%d%H}/{PARTIAL}"))
 
 
-TP_DIR = "_tp/"
-
-
 class LiveRun:
     """A run published step by step (owner 2026-11-27: "like Tropical Tidbits"): each rendered step's images go to
     the store at once (upload threads, so downloads and rendering do not wait), and the run's manifest entry
@@ -160,12 +157,10 @@ class LiveRun:
         part = st.get_json(self.key) or {}
         self.part = part if part.get("rv") == rv else {"rv": rv, "done": {}}
         self.done = dict(self.part["done"])             # resumed steps, then every step whose upload finished
-        self.cmp = {w: list(v) for w, v in (self.part.get("cmp") or {}).items()}   # 강수 비교 maps stored so far
-        self.cmp_dirty = False
         self.total = sum(sizes.values())
         self.cap = st.scfg["max_bytes"]
         self.cc = st.scfg["image_cache_control"]
-        self.every = 0 if usage is not None else mcfg["site"].get("live_publish_s", 60)   # KIM: every step
+        self.every = mcfg["site"].get("live_publish_s", 60)
         self.last_pub = None                            # None: the first finished step is published at once
         self.published = set()                          # resumed steps are published with the first new one
         self.lock, self.pub_lock = threading.Lock(), threading.Lock()
@@ -175,40 +170,16 @@ class LiveRun:
 
     def resume(self) -> dict:
         return {"done": self.part["done"], "on_step": self.on_step, "deadline": self.deadline,
-                "tp_put": self.tp_put, "tp_get": self.tp_get, "on_cmp": self.on_cmp, "cmp": self.cmp}
-
-    def on_cmp(self, result, path):
-        """render_run: one 강수 비교 map drawn while the run is rendered (owner 2026-12-07): stored now and listed in
-        the partial run, so the 강수 비교 tab has the newest run's hours before the whole run is done."""
-        data = path.read_bytes()
-        if self.total + len(data) > self.cap:
-            raise store_mod.StorageCapError(f"{self.prefix}: 강수 비교 map would pass the storage cap")
-        self.total += len(data)
-        self.st.check_budget(1)
-        self.st.put_bytes(self.prefix + path.name, data, self.cc)
-        path.unlink()
-        with self.lock:
-            self.sizes[self.prefix + path.name] = len(data)
-            ss = self.cmp.setdefault(str(result["window"]), [])
-            if result["step"] not in ss:
-                ss.append(result["step"])
-            self.cmp_dirty = True
-        self.maybe_publish()
-
-    # 강수 비교 (2026-12-02): each step's precipitation (tp/<step>.npz) is kept in the store until the run is
-    # finished, so a resumed run can still draw the comparison maps of the steps rendered before the stop.
-    def tp_put(self, step, path):
-        data = path.read_bytes()
-        k = f"{self.prefix}{TP_DIR}{step}.npz"
-        self.futures.append(self.pool.submit(self.st.put_bytes, k, data, "no-cache"))
+                "tp_get": self.tp_get}
 
     def tp_get(self, d, steps):
-        d.mkdir(parents=True, exist_ok=True)
+        """강수 비교: precipitation of resumed KIM steps, from the "tp" part of their bundles, for the windows of later steps."""
         n = 0
         for s in steps:
-            raw = self.st.get_bytes(f"{self.prefix}{TP_DIR}{s}.npz")
-            if raw:
-                (d / f"{s}.npz").write_bytes(raw)
+            raw = self.st.get_bytes(self.prefix + encode.bundle_name(s))
+            tp = encode.unpack(raw).get("tp") if raw else None
+            if tp:
+                pipeline.save_tp(d, s, pipeline.unpack_tp(tp))
                 n += 1
         log.info("%s: %d stored precipitation steps restored for 강수 비교", self.prefix, n)
 
@@ -231,7 +202,7 @@ class LiveRun:
         self.st.check_budget(len(files))
         fut = self.pool.submit(self._upload, result, files)
         self.futures.append(fut)
-        if self.usage is not None:                       # KIM: the step is recorded once its upload is done
+        if self.usage is not None:                       # KIM: a failed upload stops the run before more quota is spent
             fut.result()
             self._raise_failed()
             self.maybe_publish()
@@ -257,10 +228,8 @@ class LiveRun:
         if not results:
             return None
         s = pipeline.run_summary(self.mcfg, self.run, results)
-        with self.lock:
-            cmp = {w: sorted(v) for w, v in sorted(self.cmp.items()) if v}
         return site.run_entry(dict(s, run=self.rs, render_version=self.part["rv"], partial=True,
-                                   final_step=self.final_step, cmp=cmp or None))
+                                   final_step=self.final_step))
 
     def maybe_publish(self, force: bool = False):
         with self.pub_lock:                              # upload threads and the main thread
@@ -270,16 +239,14 @@ class LiveRun:
         now = time.monotonic()
         with self.lock:
             new = set(self.done) - self.published
-        if not (new or self.cmp_dirty) or (not force and self.last_pub is not None and now - self.last_pub < self.every):
+        if not new or (not force and self.last_pub is not None and now - self.last_pub < self.every):
             return
         e = self.entry()
         if e is None:
             return
         with self.lock:
             self.part["done"] = dict(self.done)
-            self.part["cmp"] = {w: sorted(v) for w, v in self.cmp.items()}
             self.published |= set(self.done)
-            self.cmp_dirty = False
         raw = json.dumps(self.part).encode()
         self.st.put_bytes(self.key, raw, "no-cache")
         with self.lock:
@@ -302,13 +269,6 @@ class LiveRun:
                 log.warning("%s: could not record the steps rendered so far (%s)", self.prefix, e)
         if errors:
             raise errors[0]
-        if finished:                                    # the comparison maps are drawn: drop the kept steps
-            try:
-                keys = [f"{self.prefix}{TP_DIR}{st}.npz" for st in self.done]    # deleting a missing key is fine
-                if keys:
-                    self.st.delete_keys(keys, self.sizes)
-            except Exception as e:  # noqa: BLE001
-                log.warning("%s: could not delete %s (%s)", self.prefix, TP_DIR, e)
 
 
 def _complete_runs(mcfg, st, mid, src, cycles, stored: dict, keep: int, notes: list) -> list[dt.datetime]:
@@ -411,12 +371,13 @@ def _hires_pass(args, cfg, st, ready, runs, mine, sizes, work, stage, t_start) -
             rdir = stage / hid / rs
             if bool(old.get("bundle")) != bool(hmeta.get("bundle")):
                 raise RuntimeError("0.1 deg render does not match the stored run (step bundles)")
-            if hmeta.get("bundle") and old.get("snd") == 2:      # the 0.25 deg soundings live inside the bundles: carry them over
+            # the 0.25 deg soundings and 강수 비교 maps live inside the bundles: carry them over
+            if hmeta.get("bundle") and (old.get("snd") == 2 or old.get("cmp_bundle")):
                 for p in rdir.glob("b_*.bin"):
                     raw = st.get_bytes(f"{mid}/{rs}/{p.name}")
-                    snd = encode.unpack(raw).get("snd") if raw else None
-                    if snd:
-                        p.write_bytes(encode.pack(dict(encode.unpack(p.read_bytes()), snd=snd)))
+                    kept = {k: b for k, b in encode.unpack(raw).items() if k == "snd" or k.startswith("cmp")} if raw else {}
+                    if kept:
+                        p.write_bytes(encode.pack({**encode.unpack(p.read_bytes()), **kept}))
             keep = ".bin" if hmeta.get("bundle") else "." + old.get("ext", "png")
             for p in rdir.rglob("*"):          # images only: soundings and the 강수 비교 maps stay as published
                 if p.is_file() and (p.suffix != keep or p.name.startswith("snd_")):
@@ -698,13 +659,18 @@ def cmd_radar_now(args, cfg):
 
 
 def cmd_tcomp(args, cfg):
-    """Observed 2 m T for the 그래프 tab (tcomp/obs.json)."""
-    from . import tcomp
+    """Observed 2 m T for the 그래프 tab (tcomp/obs.json) and the 검증 tab's series (verify/index.json)."""
+    from . import tcomp, verify
     st = store_mod.open_store(cfg, args.store)
     use_own_counter(st, "tcomp")
     lines = ["## 관측 기온 (ASOS, 그래프 tab)", ""]
     try:
         lines += tcomp.run(cfg, st)
+        try:                                         # 검증 tab: never stops the hourly observations
+            lines += verify.run(cfg, st)
+        except Exception as e:  # noqa: BLE001
+            log.exception("검증 failed")
+            lines.append(f"- 검증: failed ({e!r})")
     finally:
         st.save_ops()
         _summary("\n".join(lines))

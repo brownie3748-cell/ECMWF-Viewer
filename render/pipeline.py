@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import concurrent.futures as cf
 import datetime as dt
+import io
 import json
 import logging
 import pathlib
@@ -17,7 +18,7 @@ import time
 import numpy as np
 
 from . import config as config_mod
-from . import derive, encode, fetch, grib, plot, sounding
+from . import derive, encode, fetch, grib, plot, sounding, verify
 
 log = logging.getLogger(__name__)
 
@@ -66,64 +67,65 @@ def compare_windows(cfg: dict) -> list[int]:
     return list((cfg.get("compare") or {}).get("models", {}).get(cfg["model_id"], []))
 
 
-def keep_tp_for_compare(cfg: dict, F, step: int, gdir: pathlib.Path) -> None:
-    """Worker: the step's cumulative precipitation on the KIM map's lat/lon box (tp/<step>.npz next to the GRIB),
-    read by compare_charts once every step is done (a window spans steps rendered by different workers)."""
-    if not compare_windows(cfg) or step > cfg["compare"]["max_step"] or ("tp", 0) not in F.data:
-        return
+def compare_box(cfg: dict, F) -> tuple:
+    """(lat, lon, cumulative precipitation) of a step on the 강수 비교 map's lat/lon box."""
     b = plot.domain_geometry(cfg["domains"][cfg["compare"]["domain"]])["bbox"]
     S = F.crop(b["lat_min"] - 0.5, b["lat_max"] + 0.5, b["lon_min"] - 0.5, b["lon_max"] + 0.5)
-    d = gdir / "tp"
-    d.mkdir(exist_ok=True)
-    np.savez_compressed(d / f"{step}.npz", lat=S.lat, lon=S.lon, tp=np.asarray(S[("tp", 0)], np.float32))
+    return S.lat, S.lon, np.asarray(S[("tp", 0)], np.float32)
 
 
-def render_compare(run_s: str, step: int, window: int, now_path: str, prev_path: str, outdir: str) -> dict:
-    """Worker: one 강수 비교 map (precipitation of `window` hours ending at step, the radar's colours)."""
-    cfg = _CFG
-    run = dt.datetime.strptime(run_s, "%Y%m%d%H")
-    a, b = np.load(now_path), np.load(prev_path)
-    acc = derive.tp_accum_mm(a["tp"], b["tp"])
-    fr = plot.chart_compare(cfg, a["lat"], a["lon"], acc, run, step, window)
-    fmt = cfg["output"]["format"]
-    data = encode.encode(fr.png_bytes(), fmt, cfg["output"]["png8_colors"], cfg["output"]["webp_quality"])
-    path = pathlib.Path(outdir) / f"cmp{window}_{step:03d}.{encode.EXT[fmt]}"
-    path.write_bytes(data)
-    return {"step": step, "window": window, "bytes": len(data)}
+def pack_tp(tp: np.ndarray) -> bytes:
+    """Cumulative precipitation (m) as int32 steps of 0.01 mm: the "tp" part of a KIM step bundle, for a resumed run."""
+    buf = io.BytesIO()
+    np.savez_compressed(buf, tp=np.round(tp.astype(np.float64) * 1e5).astype(np.int32))
+    return buf.getvalue()
 
 
-def compare_pairs(cfg: dict, gdir: pathlib.Path, skip: set,
-                  ready: set | None = None) -> list[tuple[int, int, pathlib.Path, pathlib.Path]]:
-    """(window, step, tp at step, tp at step - window) of the 강수 비교 maps that can be drawn now and are not in skip
-    (ready: only these steps, i.e. steps whose render finished)."""
-    tdir = gdir / "tp"
-    have = {int(p.stem): p for p in tdir.glob("*.npz")} if tdir.exists() else {}
-    if ready is not None:
-        have = {k: v for k, v in have.items() if k in ready}
-    return [(w, s, have[s], have[s - w]) for w in compare_windows(cfg) for s in sorted(have)
-            if s > 0 and s - w in have and (w, s) not in skip]
+def unpack_tp(raw: bytes) -> np.ndarray:
+    return (np.load(io.BytesIO(raw))["tp"] / 1e5).astype(np.float32)
 
 
-def compare_charts(cfg: dict, pool, run: dt.datetime, gdir: pathlib.Path, rdir: pathlib.Path,
-                   skip: set | None = None) -> dict:
-    """강수 비교 maps of a finished run: for each window, every step whose window start was also rendered here
-    (except the (window, step) pairs in skip, drawn while the run was rendered).
-    Returns {"cmp": {window: [steps]}, "images", "bytes"} (empty for a model without compare windows)."""
-    futs = []
-    for w, s, now_p, prev_p in compare_pairs(cfg, gdir, skip or set()):
-        futs.append(pool.submit(render_compare, f"{run:%Y%m%d%H}", s, w, str(now_p), str(prev_p), str(rdir)))
-    out = {}
-    nbytes = 0
-    for f in futs:
-        try:
-            r = f.result()
-        except Exception as e:  # noqa: BLE001        # a 강수 비교 map never fails the run
-            log.warning("%s %s: 강수 비교 map skipped (%r)", cfg["model_id"], f"{run:%Y%m%d%H}", e)
+def save_tp(tdir: pathlib.Path, step: int, tp: np.ndarray) -> None:
+    """tp/<step>.npy next to the GRIB, renamed into place so that a waiting worker never reads half a file."""
+    tdir.mkdir(exist_ok=True, parents=True)
+    tmp = tdir / f"{step}.tmp"
+    with open(tmp, "wb") as fh:
+        np.save(fh, tp)
+    tmp.replace(tdir / f"{step}.npy")
+
+
+def _wait_tp(path: pathlib.Path, timeout_s: float) -> np.ndarray | None:
+    """The precipitation of an earlier step, written by its own worker (steps start in order, so it is at most a few
+    seconds away); None when it does not come (a step left out)."""
+    end = time.monotonic() + timeout_s
+    while not path.exists():
+        if time.monotonic() > end:
+            return None
+        time.sleep(0.2)
+    return np.load(path)
+
+
+def compare_frames(cfg: dict, F, P, run: dt.datetime, step: int, tdir: pathlib.Path, wait_s: float = 60):
+    """강수 비교 maps of one step, [(window, plot.Frame)], and the step's tp on that box (None: not a compare step).
+    The window start is the step's own precipitation input P where it fits (IFS / GFS 3 h, KIM 1 h), else the
+    earlier step's tp file (KIM 3 h)."""
+    windows = compare_windows(cfg)
+    if not windows or step > cfg["compare"]["max_step"] or ("tp", 0) not in F.data:
+        return [], None
+    lat, lon, tp = compare_box(cfg, F)
+    own = fetch.tp_window(step, cfg)
+    if any(w != own for w in windows):
+        save_tp(tdir, step, tp)                        # later steps read it
+    out = []
+    for w in windows:
+        if step < w:
             continue
-        out.setdefault(str(r["window"]), []).append(r["step"])
-        nbytes += r["bytes"]
-    return {"cmp": {k: sorted(v) for k, v in sorted(out.items())}, "images": sum(len(v) for v in out.values()),
-            "bytes": nbytes} if out else {}
+        prev = compare_box(cfg, P)[2] if P is not None and w == own else _wait_tp(tdir / f"{step - w}.npy", wait_s)
+        if prev is None:
+            log.warning("%s +%d: no %d h 강수 비교 map (step +%d missing)", cfg["model_id"], step, w, step - w)
+            continue
+        out.append((w, plot.chart_compare(cfg, lat, lon, derive.tp_accum_mm(tp, prev), run, step, w)))
+    return out, tp
 
 
 def render_step(run_s: str, step: int, grib_path: str, tp_prev_path: str | None, outdir: str) -> dict:
@@ -138,7 +140,6 @@ def render_step(run_s: str, step: int, grib_path: str, tp_prev_path: str | None,
     F = grib.read(grib_path, cfg["data"]["read_region"])
     P = grib.read(tp_prev_path, cfg["data"]["read_region"]) if tp_prev_path else None
     derive.ensure_rh(F, 700)
-    keep_tp_for_compare(cfg, F, step, pathlib.Path(grib_path).parent)
     sizes = {}
     want = [c["id"] for c in cfg["site"]["charts"]]
     hourly_only = fetch.is_hourly_only(step, cfg)
@@ -184,6 +185,16 @@ def render_step(run_s: str, step: int, grib_path: str, tp_prev_path: str | None,
         save("wpsh500", fr)
     if "wpsh500_wide" in want:
         save("wpsh500_wide", plot.overlay_wpsh(cfg, F, run, step, "wide")[0])
+    cmp_done = []
+    try:                                                  # a 강수 비교 map never fails the step
+        frames, tp = compare_frames(_CFG, F, P, run, step, pathlib.Path(grib_path).parent / "tp")
+        for w, frame in frames:                           # 2026-12-22: inside the step bundle, no R2 write of their own
+            save(f"cmp{w}", frame)
+            cmp_done.append(w)
+        if tp is not None and bundle is not None and cfg["data"].get("source") == "kma":
+            bundle["tp"] = pack_tp(tp)                    # a resumed run draws the next steps' maps from it
+    except Exception as e:  # noqa: BLE001
+        log.warning("%s %s +%d: 강수 비교 map skipped (%r)", cfg["model_id"], run_s, step, e)
     snd, snd_in_bundle = 0, False
     if sounding.enabled(cfg) and not hourly_only:         # profiles of the Korea box for the app's click-a-point skew-T
         try:
@@ -196,6 +207,12 @@ def render_step(run_s: str, step: int, grib_path: str, tp_prev_path: str | None,
                 snd = len(blob)
         except Exception as e:  # noqa: BLE001           # the sounding never fails the step
             log.warning("%s %s +%d: sounding skipped (%r)", cfg["model_id"], run_s, step, e)
+    pt = None
+    if verify.wants(cfg, run, step):
+        try:
+            pt = verify.point_values(cfg, F)
+        except Exception as e:  # noqa: BLE001           # the 검증 values never fail the step
+            log.warning("%s %s +%d: no 검증 values (%r)", cfg["model_id"], run_s, step, e)
     if bundle:
         (out / encode.bundle_name(step)).write_bytes(encode.pack(bundle))
     for p in (grib_path, tp_prev_path):
@@ -203,7 +220,8 @@ def render_step(run_s: str, step: int, grib_path: str, tp_prev_path: str | None,
             pathlib.Path(p).unlink(missing_ok=True)
     wpsh = [round(res["H"]), round(res["line_gpm"])] if res.get("drawn") else None
     return {"step": step, "seconds": time.monotonic() - t0, "bytes": sum(sizes.values()) + snd,
-            "images": len(sizes), "wpsh": wpsh, "charts": sorted(sizes), "snd": snd, "snd_in_bundle": snd_in_bundle, "bundle": bundle is not None}
+            "images": len(sizes), "wpsh": wpsh, "charts": sorted(sizes), "snd": snd, "snd_in_bundle": snd_in_bundle, "cmp": cmp_done, "pt": pt,
+            "bundle": bundle is not None}
 
 
 def run_summary(cfg: dict, run: dt.datetime, results: list[dict]) -> dict:
@@ -226,6 +244,17 @@ def run_summary(cfg: dict, run: dt.datetime, results: list[dict]) -> dict:
         # the run has soundings for the app's click-a-point skew-T: 1 = snd_<step>.bin files, 2 = the "snd" part of the
         # step bundle (2026-12-21; the app falls back to snd_<step>.bin for a step rendered before the switch)
         out["snd"] = 2 if any(r.get("snd_in_bundle") for r in results) else 1
+    pt = {str(r["step"]): r["pt"] for r in results if r.get("pt")}
+    if pt:
+        out["pt"] = pt                      # 검증 tab: city values (render/verify.py); meta.json only, not in the manifest
+    cmp: dict[str, list[int]] = {}
+    for r in results:
+        for w in r.get("cmp") or []:
+            cmp.setdefault(str(w), []).append(r["step"])
+    if cmp:
+        out["cmp"] = dict(sorted(cmp.items()))          # 강수 비교 maps, app 0.13
+        if out.get("bundle"):
+            out["cmp_bundle"] = 1                       # ... as cmp<window> parts of the step bundles (2026-12-22, app 1.1)
     # 편차 maps: listed only when every main step has them (the app then never asks for a missing image)
     want_a = [c["id"] for c in cfg["site"]["charts"] if c["id"].startswith("a_")]
     if want_a and main:
@@ -257,15 +286,12 @@ def render_run(cfg: dict, sources, run: dt.datetime, site: pathlib.Path, work: p
     rdir.mkdir(parents=True)
     gdir = work / "grib" / model / run_s
     gdir.mkdir(parents=True, exist_ok=True)
-    tp_put, tp_get = resume.get("tp_put"), resume.get("tp_get")
-    # 강수 비교 maps while the run is rendered (owner 2026-12-07: a KIM run still loading had none): each map is drawn
-    # as soon as both of its steps are done and handed to on_cmp (stored and published with the partial run)
-    on_cmp = resume.get("on_cmp")
-    cmp_sub = {(int(w), s) for w, ss in (resume.get("cmp") or {}).items() for s in ss}
-    cmp_done = {str(w): list(ss) for w, ss in (resume.get("cmp") or {}).items()}
-    cmp_futs: list = []
-    if done and tp_get:                  # 강수 비교: the resumed steps' precipitation, kept in the store
-        tp_get(gdir / "tp", sorted(done))
+    tp_get = resume.get("tp_get")
+    if done and tp_get:                  # 강수 비교: the resumed steps whose precipitation a later step's window needs
+        need = [s for s in sorted(done) if any(s + w not in done and s + w <= cfg["compare"]["max_step"]
+                                               for w in compare_windows(cfg))]
+        if need:
+            tp_get(gdir / "tp", need)
     steps = steps if steps is not None else sorted(fetch.published_steps(run.hour, cfg)
                                                    + fetch.hourly_steps(run.hour, cfg))
     t0 = time.monotonic()
@@ -286,27 +312,7 @@ def render_run(cfg: dict, sources, run: dt.datetime, site: pathlib.Path, work: p
                 handled.add(id(f))
                 results.append(r)
                 if on_step:
-                    on_step(r, sorted(p for p in rdir.glob(f"*_{r['step']:03d}.*") if not p.name.startswith("cmp")))
-                tp = gdir / "tp" / f"{r['step']}.npz"
-                if tp_put and tp.exists():
-                    tp_put(r["step"], tp)
-            if on_cmp:
-                ready = {int(k) for k in done} | {x["step"] for x in results}
-                for w, s, now_p, prev_p in compare_pairs(cfg, gdir, cmp_sub, ready):
-                    cmp_sub.add((w, s))
-                    cmp_futs.append(pool.submit(render_compare, run_s, s, w, str(now_p), str(prev_p), str(rdir)))
-                for f in list(cmp_futs):
-                    if not (block or f.done()):
-                        continue
-                    cmp_futs.remove(f)
-                    try:
-                        c = f.result()
-                    except Exception as e:  # noqa: BLE001     # a 강수 비교 map never fails the run
-                        log.warning("%s %s: 강수 비교 map skipped (%r)", model, run_s, e)
-                        continue
-                    p = rdir / f"cmp{c['window']}_{c['step']:03d}.{encode.EXT[cfg['output']['format']]}"
-                    on_cmp(c, p)
-                    cmp_done.setdefault(str(c["window"]), []).append(c["step"])
+                    on_step(r, sorted(rdir.glob(f"*_{r['step']:03d}.*")))
 
         # A step whose download keeps failing (KMA: 'HTTP 200 # ERROR: CGI ...' for one field, 2026-11-18) is put
         # aside and tried once more at the end; if it still fails, the run is published without it as long as
@@ -364,11 +370,6 @@ def render_run(cfg: dict, sources, run: dt.datetime, site: pathlib.Path, work: p
         missing = pending
         if len(missing) > allow:
             raise RuntimeError(f"{len(missing)} steps failed to download: {missing}")
-        cmp = compare_charts(cfg, pool, run, gdir, rdir, cmp_sub)
-        if cmp_done:                                     # maps drawn during the run (already stored)
-            merged = {w: sorted(set(cmp.get("cmp", {}).get(w, [])) | set(ss)) for w, ss in cmp_done.items()}
-            merged.update({w: ss for w, ss in cmp.get("cmp", {}).items() if w not in merged})
-            cmp = {"cmp": dict(sorted(merged.items())), "images": cmp.get("images", 0), "bytes": cmp.get("bytes", 0)}
     shutil.rmtree(gdir, ignore_errors=True)
     meta = dict(run_summary(cfg, run, results), **{
         "model": model,
@@ -381,10 +382,6 @@ def render_run(cfg: dict, sources, run: dt.datetime, site: pathlib.Path, work: p
         "wall_seconds": round(time.monotonic() - t0, 1),
         "render_seconds_sum": round(sum(r["seconds"] for r in results), 1),
     })
-    if cmp:                                              # 강수 비교 maps (cmp<window>_<step>), app 0.13
-        meta["cmp"] = cmp["cmp"]
-        meta["images"] += cmp["images"]
-        meta["bytes"] += cmp["bytes"]
     if getattr(sources, "stats", None):
         meta["field_ranges"] = dict(sources.stats)      # KIM: min/max per field, a units sanity check
     if hasattr(sources, "request_summary"):

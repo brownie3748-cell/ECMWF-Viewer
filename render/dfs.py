@@ -3,7 +3,8 @@
 a small manifest dfs/index.json. Products come from cfg["dfs"]["products"].
 
     dfs/index.json
-    dfs/<product>/<issuance KST YYYYMMDDHHMM>/<element>_<valid KST YYYYMMDDHH>.png
+    dfs/<product>/<issuance KST YYYYMMDDHHMM>/b_<images>.bin     one encode.pack file per issuance (2026-12-22, R2
+                                                                 Class A), parts <element>_<valid KST YYYYMMDDHH>
 
 Run by `python -m render dfs` from forecast.yml: its own workflow and concurrency group, so a two-hour KIM run in
 kim.yml never holds it back; it also keeps its own KMA usage file (_ops/kmadfs-<KST day>.json) and its own
@@ -26,7 +27,7 @@ import time
 
 import requests
 
-from . import forecast_grid, kim
+from . import encode, forecast_grid, kim
 
 log = logging.getLogger(__name__)
 KST = dt.timezone(dt.timedelta(hours=9))
@@ -160,10 +161,9 @@ def usage_key(day: str) -> str:
 
 
 def run(cfg: dict, st, now: dt.datetime | None = None, force: bool = False) -> list[str]:
-    """Fetch the newest issuance of every product, element by element: each element's images are uploaded and
-    dfs/index.json and the usage count are saved as soon as the element is done, so a cancelled job keeps its work
-    and the next run resumes the missing elements (2026-11-26: the first run hit the 25-minute job limit with
-    ~700 calls fetched and nothing uploaded). Returns summary lines."""
+    """Fetch the newest issuance of every product, element by element, and store its images as one file. A run stopped
+    by the time budget or an error stores the elements it finished, and the next run adds the missing ones (as a new
+    file name: the browser cache holds the first one for a day). Returns summary lines."""
     now = now or kst_now()
     d = cfg["dfs"]
     t_start = time.monotonic()
@@ -187,10 +187,16 @@ def run(cfg: dict, st, now: dt.datetime | None = None, force: bool = False) -> l
              "tz": "KST", "elements": d["elements"], "attribution": d["credit"], "products": products}
         st.put_bytes(man_key, json.dumps(m, ensure_ascii=False).encode(), "no-cache, max-age=0")
 
-    def upload(files: dict):
-        st.check_budget(len(files) + 2)
-        with cf.ThreadPoolExecutor(cfg["storage"]["upload_threads"]) as ex:
-            list(ex.map(lambda kv: st.put_bytes(kv[0], kv[1], cfg["storage"]["image_cache_control"]), files.items()))
+    def store_pack(entry: dict, product: str, files: dict) -> None:
+        if not files:
+            return
+        st.check_budget(4)
+        pre = f"{d['prefix']}{product}/{entry['fc']}/"
+        raw = st.get_bytes(pre + entry["pack"]) if entry.get("pack") else None
+        parts = {**(encode.unpack(raw) if raw else {}), **{k.rsplit("/", 1)[-1].rsplit(".", 1)[0]: b for k, b in files.items()}}
+        name = encode.bundle_name(len(parts))
+        st.put_bytes(pre + name, encode.pack(parts), cfg["storage"]["image_cache_control"])
+        entry["pack"] = name
 
     for product in d["products"]:
         fc = latest_issue(product, cfg, now)
@@ -200,6 +206,8 @@ def run(cfg: dict, st, now: dt.datetime | None = None, force: bool = False) -> l
         if entry and entry.get("complete", True) and not force:
             lines.append(f"- {product}: {fc:%m-%d %H:%M} KST already published")
             continue
+        if entry and entry["done"] and not entry.get("pack"):     # begun as single images (before 2026-12-22)
+            entry = None
         if entry is None or force:
             have[:] = [h for h in have if h["fc"] != fcs]
             entry = {"fc": fcs, "frames": {}, "done": [], "complete": False}
@@ -216,38 +224,40 @@ def run(cfg: dict, st, now: dt.datetime | None = None, force: bool = False) -> l
             continue
         t0, calls0, bytes0, n0 = time.monotonic(), usage["calls"], usage["bytes"], \
             sum(len(v) for v in entry["frames"].values())
+        files: dict = {}
         if not entry.get("last"):
-            files: dict = {}
             last, frames = probe_range(hub, product, fc, now, files)
             if last is None:
                 st.put_bytes(usage_key(day), json.dumps(usage).encode(), "no-cache")
                 lines.append(f"- {product}: {fc:%m-%d %H:%M} KST not available yet ({usage['calls'] - calls0} calls)")
                 continue
-            upload(files)
             entry.update(first=frames[0], last=last, frames={vars_[0]: frames}, done=[vars_[0]])
             have.append(entry)
+        stopped = True
+        try:
+            for v in vars_:
+                if v in entry["done"]:
+                    continue
+                if time.monotonic() - t_start > d["time_budget_min"] * 60:
+                    break                               # the next run resumes from here
+                got: dict = {}
+                entry["frames"][v] = fetch_element(hub, product, v, fc, now, entry["first"], entry["last"], got)
+                files.update(got)
+                entry["done"].append(v)
+            else:
+                stopped = False
+        finally:                                        # also after a quota error: keep the finished elements
+            store_pack(entry, product, files)
+            drop = []
+            if not stopped:
+                entry["complete"] = True
+                drop = have[:-d["keep_issuances"]]
+                del have[:-d["keep_issuances"]]
             save()
-        stopped = False
-        for v in vars_:
-            if v in entry["done"]:
-                continue
-            if time.monotonic() - t_start > d["time_budget_min"] * 60:
-                stopped = True                          # the next run resumes from here
-                break
-            files = {}
-            entry["frames"][v] = fetch_element(hub, product, v, fc, now, entry["first"], entry["last"], files)
-            upload(files)
-            entry["done"].append(v)
-            save()
-        if not stopped:
-            entry["complete"] = True
-            drop = have[:-d["keep_issuances"]]
-            del have[:-d["keep_issuances"]]
-            if drop:
-                sizes = st.list_sizes(d["prefix"])      # only dfs/ (Class A budget)
-                for h in drop:
-                    st.delete_prefix(f"{d['prefix']}{product}/{h['fc']}/", sizes)
-            save()
+        if drop:
+            sizes = st.list_sizes(d["prefix"])          # only dfs/ (Class A budget)
+            for h in drop:
+                st.delete_prefix(f"{d['prefix']}{product}/{h['fc']}/", sizes)
         n = sum(len(v) for v in entry["frames"].values()) - n0
         lines.append(f"- {product}: {fc:%m-%d %H:%M} KST, {n} images, {usage['calls'] - calls0} calls, "
                      f"{(usage['bytes'] - bytes0) / 1e6:.1f} MB from the hub, {time.monotonic() - t0:.0f} s (measured); "
