@@ -18,7 +18,7 @@ import time
 import numpy as np
 
 from . import config as config_mod
-from . import derive, encode, fetch, grib, plot, sounding
+from . import derive, encode, fetch, grib, plot, sounding, verify
 
 log = logging.getLogger(__name__)
 
@@ -207,6 +207,12 @@ def render_step(run_s: str, step: int, grib_path: str, tp_prev_path: str | None,
                 snd = len(blob)
         except Exception as e:  # noqa: BLE001           # the sounding never fails the step
             log.warning("%s %s +%d: sounding skipped (%r)", cfg["model_id"], run_s, step, e)
+    pt = None
+    if verify.wants(cfg, run, step):
+        try:
+            pt = verify.point_values(cfg, F)
+        except Exception as e:  # noqa: BLE001           # the 검증 values never fail the step
+            log.warning("%s %s +%d: no 검증 values (%r)", cfg["model_id"], run_s, step, e)
     if bundle:
         (out / encode.bundle_name(step)).write_bytes(encode.pack(bundle))
     for p in (grib_path, tp_prev_path):
@@ -214,7 +220,7 @@ def render_step(run_s: str, step: int, grib_path: str, tp_prev_path: str | None,
             pathlib.Path(p).unlink(missing_ok=True)
     wpsh = [round(res["H"]), round(res["line_gpm"])] if res.get("drawn") else None
     return {"step": step, "seconds": time.monotonic() - t0, "bytes": sum(sizes.values()) + snd,
-            "images": len(sizes), "wpsh": wpsh, "charts": sorted(sizes), "snd": snd, "snd_in_bundle": snd_in_bundle, "cmp": cmp_done,
+            "images": len(sizes), "wpsh": wpsh, "charts": sorted(sizes), "snd": snd, "snd_in_bundle": snd_in_bundle, "cmp": cmp_done, "pt": pt,
             "bundle": bundle is not None}
 
 
@@ -238,6 +244,9 @@ def run_summary(cfg: dict, run: dt.datetime, results: list[dict]) -> dict:
         # the run has soundings for the app's click-a-point skew-T: 1 = snd_<step>.bin files, 2 = the "snd" part of the
         # step bundle (2026-12-21; the app falls back to snd_<step>.bin for a step rendered before the switch)
         out["snd"] = 2 if any(r.get("snd_in_bundle") for r in results) else 1
+    pt = {str(r["step"]): r["pt"] for r in results if r.get("pt")}
+    if pt:
+        out["pt"] = pt                      # 검증 tab: city values (render/verify.py); meta.json only, not in the manifest
     cmp: dict[str, list[int]] = {}
     for r in results:
         for w in r.get("cmp") or []:

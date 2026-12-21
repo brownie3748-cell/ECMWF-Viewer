@@ -637,6 +637,7 @@ async function init(keepView, toLatest) {
     buildModels();
     buildChartPicker();
     selectModel(state.model, keepView && !toLatest ? prev : null, keepView ? prevValid : null);
+    if (state.verif) await loadVerif();
   } catch (e) {
     console.error(e);
     setStatus("자료를 불러오지 못했어요. 인터넷 연결을 확인하고 ⟳ 를 눌러 주세요. (" + e.message + ")");
@@ -814,6 +815,8 @@ function selectTab(tab) {
 
 // Main tab: back to that tab's last view; the first time, its last model (강수 비교: 레이더) at its newest time.
 function selectMain(tab) {
+  if (tab === "verif") { openVerif(); return; }
+  if (state.verif) closeVerif();
   if (tabOf(M()) === tab) return;
   const leaving = tabOf(M());
   stop();
@@ -940,8 +943,8 @@ function updateModels() {
   $("ens-models").hidden = tab !== "ens";
   $("cmp-models").hidden = tab !== "cmp";
   document.querySelectorAll("#main-tabs button").forEach((b) => {
-    b.classList.toggle("on", b.dataset.main === tab);
-    b.disabled = !state.m.models.some((x) => tabOf(x) === b.dataset.main && x.runs.length);
+    b.classList.toggle("on", b.dataset.main === (state.verif ? "verif" : tab));
+    b.disabled = b.dataset.main !== "verif" && !state.m.models.some((x) => tabOf(x) === b.dataset.main && x.runs.length);
   });
   document.querySelectorAll(".model").forEach((b) => {
     const mod = state.m.models.find((x) => x.id === b.dataset.id);
@@ -2257,6 +2260,132 @@ function enableZoom(viewer, layer, onTap) {
     return { s, x, y, cx, cy, d };
   }
   return reset;
+}
+
+// ------------------------------------------------------------------ 검증 tab (owner 2026-12-22)
+// verify/index.json (render/verify.py, ~4 times a day): 3-hourly series (x 10) of the ASOS observations and of each model's
+// forecast 1 / 2 / 3 days ahead at the graph cities. The scores are worked out here. AIFS has 6-hourly steps only, so every
+// model is scored at 03 / 09 / 15 / 21 KST, and at the times that all of them have.
+const VF_MODELS = [["ifs", "IFS", ""], ["aifs", "AIFS", "7 4"], ["gfs", "GFS", "2 3"], ["kimr", "KIM", "9 3 2 3"]];
+const VF_VARS = [["t", "기온", "℃", "높게", "낮게"], ["h", "습도", "%p", "높게", "낮게"], ["p", "해면기압", "hPa", "높게", "낮게"]];
+const VF_LEADS = [["1", "1일 전 예보"], ["2", "2일 전 예보"], ["3", "3일 전 예보"]];
+const VF_CITIES = CHIPS.filter(([id]) => id.startsWith("plume_")).map(([id, name]) => [id.slice(6), name]);
+const VF_MIN = 8;            // fewer common times than this (2 days): no ranking yet
+const VF_SHARE = 0.7;        // a model with fewer forecasts than this share of the best-covered one is listed apart
+const vf = { data: null, off: new Set() };
+["city", "var", "lead"].forEach((k) => { vf[k] = localStorage.getItem("vf_" + k); });
+async function loadVerif() { vf.data = await fetchJson("verify/index.json"); renderVerif(); }
+function openVerif() {
+  if (state.verif) return;
+  stop();
+  state.verif = true;
+  document.body.classList.add("verif");
+  $("verif").hidden = false;
+  setStatus("");
+  updateModels();
+  renderVerif();
+  loadVerif();
+}
+function closeVerif() {
+  state.verif = false;
+  document.body.classList.remove("verif");
+  $("verif").hidden = true;
+  updateModels();
+  render();
+}
+// Scores of one city, element and lead: [{id, name, n, mae, bias, few}], best first; `few` ones last, unranked.
+function verifScores(d, city, v, lead) {
+  const obs = ((d.obs[city] || {})[v]) || [];
+  const lastObs = obs.reduce((a, x, i) => (x === null ? a : i), -1);
+  const first = lastObs - d.days * 8 + 1;                       // 8 times a day
+  const at = d.times.map((t, i) => i).filter((i) => i >= first && i <= lastObs && obs[i] !== null && +d.times[i].slice(8) % 6 === 3);
+  const all = VF_MODELS.map(([id, name]) => {
+    const s = (((d.fc[id] || {})[lead] || {})[city] || {})[v] || [];
+    return { id, name, s, at: at.filter((i) => s[i] !== null && s[i] !== undefined) };
+  }).filter((m) => m.at.length);
+  const most = Math.max(0, ...all.map((m) => m.at.length));
+  const main = all.filter((m) => m.at.length >= VF_SHARE * most);
+  const common = at.filter((i) => main.every((m) => m.at.includes(i)));
+  return all.map((m) => {
+    const few = !main.includes(m), use = few ? m.at : common;
+    const e = use.map((i) => (m.s[i] - obs[i]) / 10);
+    const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+    return { id: m.id, name: m.name, n: e.length, few, mae: e.length ? mean(e.map(Math.abs)) : null, bias: e.length ? mean(e) : null };
+  }).filter((m) => m.n).sort((a, b) => a.few - b.few || a.mae - b.mae);
+}
+function renderVerif() {
+  if (!state.verif) return;
+  const pick = (key, list) => {
+    if (!list.some(([id]) => id === vf[key])) vf[key] = list[0][0];
+    const box = $("vf-" + key);
+    box.innerHTML = "";
+    list.forEach(([id, name]) => {
+      const b = document.createElement("button");
+      b.textContent = name;
+      b.classList.toggle("on", id === vf[key]);
+      b.setAttribute("aria-pressed", String(id === vf[key]));
+      b.onclick = () => { vf[key] = id; localStorage.setItem("vf_" + key, id); renderVerif(); };
+      box.appendChild(b);
+    });
+  };
+  pick("city", VF_CITIES); pick("var", VF_VARS); pick("lead", VF_LEADS);
+  const d = vf.data, [, , unit, hi, lo] = VF_VARS.find(([id]) => id === vf.var);
+  $("vf-list").innerHTML = "";
+  if (!d) {
+    $("vf-head").textContent = "검증 자료를 준비하고 있어요";
+    $("vf-graph").innerHTML = "";
+    $("vf-note").textContent = "새 런이 쌓이면 하루쯤 뒤부터 점수가 나와요.";
+    return;
+  }
+  const sc = verifScores(d, vf.city, vf.var, vf.lead), ranked = sc.filter((m) => !m.few);
+  const ready = ranked.length > 1 && ranked[0].n >= VF_MIN;
+  const tie = ready && ranked[1].mae.toFixed(1) === ranked[0].mae.toFixed(1);
+  $("vf-head").textContent = !sc.length ? "아직 비교할 예보가 없어요"
+    : !ready ? "자료를 모으는 중이에요" : tie ? "모델 차이가 거의 없어요" : `최근 가장 잘 맞은 모델: ${ranked[0].name}`;
+  const max = Math.max(...sc.map((m) => m.mae), 0.1);
+  sc.forEach((m) => {
+    const b = document.createElement("button");
+    b.className = "vf-item" + (vf.off.has(m.id) ? " off" : "");
+    b.style.setProperty("--c", `var(--${m.id})`);
+    b.setAttribute("aria-pressed", String(!vf.off.has(m.id)));
+    const bias = Math.abs(m.bias) < 0.05 ? "치우침 없음" : `평균 ${Math.abs(m.bias).toFixed(1)}${unit} ${m.bias > 0 ? hi : lo} 예보`;
+    b.innerHTML = `<b>${m.name}</b><span class="bar"><i style="width:${(100 * m.mae / max).toFixed(0)}%"></i></span>` +
+      `<span class="mae">±${m.mae.toFixed(1)}${unit}</span><small>${bias} · ${m.n}회 비교${m.few ? " · 자료 적음" : ""}</small>`;
+    b.onclick = () => { if (!vf.off.delete(m.id)) vf.off.add(m.id); renderVerif(); };      // show / hide its line
+    $("vf-list").appendChild(b);
+  });
+  $("vf-graph").innerHTML = verifGraph(d);
+  const u = d.updated;
+  $("vf-note").textContent = `±는 평균 오차로, 작을수록 잘 맞은 모델이에요. 최근 ${d.days}일 03·09·15·21시, 00·12Z 런 기준. ` +
+    `모델과 관측소의 고도 차이는 보정하지 않았어요. 모델을 누르면 선을 숨겨요. 관측: 기상청 ASOS · ${+u.slice(4, 6)}/${+u.slice(6, 8)} ${u.slice(8, 10)}시 갱신`;
+}
+function verifGraph(d) {
+  const W = 400, H = 230, L = 36, R = 6, T = 20, B = 22;
+  const obs = d.obs[vf.city][vf.var], lastObs = obs.reduce((a, x, i) => (x === null ? a : i), -1);
+  if (lastObs < 0) return "";
+  const i0 = Math.max(0, lastObs - d.days * 8 + 1), i1 = Math.min(d.times.length - 1, lastObs + 8);     // and the next 24 h
+  const lines = VF_MODELS.filter(([id]) => !vf.off.has(id)).map(([id, , dash]) => [id, dash, ((d.fc[id] || {})[vf.lead] || {})[vf.city]]).filter((x) => x[2]);
+  const vals = [obs, ...lines.map((x) => x[2][vf.var])].flatMap((a) => a.slice(i0, i1 + 1)).filter((x) => x !== null).map((x) => x / 10);
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  const step = [1, 2, 5, 10, 20, 50].find((s) => (hi - lo) / s <= 5) || 50;
+  lo = Math.floor(lo / step) * step; hi = Math.max(lo + step, Math.ceil(hi / step) * step);
+  if (vf.var === "h") hi = Math.min(hi, 100);
+  const x = (i) => L + (W - L - R) * (i - i0) / (i1 - i0), y = (v) => T + (H - T - B) * (hi - v) / (hi - lo);
+  const path = (a, gap) => {                       // a missing value breaks the line, except between 6-hourly steps
+    let p = "", last = -99;
+    for (let i = i0; i <= i1; i++) if (a[i] !== null) { p += `${i - last > gap ? "M" : "L"}${x(i).toFixed(1)} ${y(a[i] / 10).toFixed(1)}`; last = i; }
+    return p;
+  };
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="예보와 관측 비교 그래프">`;
+  for (let v = lo; v <= hi + 1e-6; v += step) s += `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 4}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
+  for (let i = i0; i <= i1; i++) {
+    const t = d.times[i];
+    if (t.endsWith("00")) s += `<line class="day" x1="${x(i)}" x2="${x(i)}" y1="${T}" y2="${H - B}"/>`;
+    if (t.endsWith("12")) s += `<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${+t.slice(6, 8)}일</text>`;
+  }
+  s += `<text x="${L}" y="12">${VF_VARS.find(([id]) => id === vf.var)[2].replace("%p", "%")}</text><text x="${W - R}" y="12" text-anchor="end">굵은 선: 관측</text>`;
+  for (const [id, dash, c] of lines) s += `<path class="fc" style="--c:var(--${id})" stroke-dasharray="${dash}" d="${path(c[vf.var], 2)}"/>`;
+  return s + `<path class="ob" d="${path(obs, 1)}"/></svg>`;
 }
 
 // ------------------------------------------------------------------ wiring

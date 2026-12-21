@@ -659,13 +659,18 @@ def cmd_radar_now(args, cfg):
 
 
 def cmd_tcomp(args, cfg):
-    """Observed 2 m T for the 그래프 tab (tcomp/obs.json)."""
-    from . import tcomp
+    """Observed 2 m T for the 그래프 tab (tcomp/obs.json) and the 검증 tab's series (verify/index.json)."""
+    from . import tcomp, verify
     st = store_mod.open_store(cfg, args.store)
     use_own_counter(st, "tcomp")
     lines = ["## 관측 기온 (ASOS, 그래프 tab)", ""]
     try:
         lines += tcomp.run(cfg, st)
+        try:                                         # 검증 tab: never stops the hourly observations
+            lines += verify.run(cfg, st)
+        except Exception as e:  # noqa: BLE001
+            log.exception("검증 failed")
+            lines.append(f"- 검증: failed ({e!r})")
     finally:
         st.save_ops()
         _summary("\n".join(lines))

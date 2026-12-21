@@ -928,6 +928,18 @@ time_budget_min = 15
 timeout_s = 90
 retries = 4
 
+[verify]
+# 검증 tab (owner 2026-12-22): 2 m T, RH and MSLP of these models against ASOS at the graph cities (render/verify.py, run
+# hourly with tcomp). Only 00 / 12Z runs, which every model has, so all are compared at the same leads.
+models = ["ifs", "aifs", "gfs", "kimr"]
+prefix = "verify/"
+run_hours = [0, 12]
+lead_days = [1, 2, 3]               # day N: +24N to +24N+11 h
+every_h = 3
+days = 7                            # scored period
+min_gap_h = 5.5                     # the file is rewritten at most this often: ~4 R2 writes a day
+time_budget_min = 10                # observation calls (first run: ~57, later 2 per update)
+
 [kimgraph]
 # 그래프 tab: KIMG (8 km) / KIML deterministic meteograms (render/kimgraph.py, hourly in tcomp.yml; owner 2026-12-07).
 # Only the graph fields are fetched: KIMG a small box per field and step, KIML one Korea grid per element and hour.

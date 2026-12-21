@@ -23,7 +23,7 @@
   </header>
 
   <nav id="main-tabs" class="main-tabs" aria-label="화면 선택">
-    <button data-main="map">차트</button><button data-main="ens">그래프</button><button data-main="cmp">강수 비교</button>
+    <button data-main="map">차트</button><button data-main="ens">그래프</button><button data-main="cmp">강수 비교</button><button data-main="verif">검증</button>
   </nav>
   <nav id="models" class="models" aria-label="모델 선택"></nav>
   <nav id="ens-models" class="models ens-models" aria-label="그래프 모델 선택" hidden></nav>
@@ -35,6 +35,16 @@
 
   <main>
     <div id="status" class="status" hidden></div>
+
+    <section class="card vf" id="verif" hidden>
+      <div class="vf-row" id="vf-city" role="group" aria-label="도시 선택"></div>
+      <div class="vf-row vf-seg" id="vf-var" role="group" aria-label="요소 선택"></div>
+      <div class="vf-row vf-seg" id="vf-lead" role="group" aria-label="예보 시점 선택"></div>
+      <div class="vf-head" id="vf-head"></div>
+      <div class="vf-list" id="vf-list"></div>
+      <div class="vf-graph" id="vf-graph"></div>
+      <p class="vf-note" id="vf-note"></p>
+    </section>
 
     <section class="viewer" id="viewer">
       <div class="zoom" id="zoom">
