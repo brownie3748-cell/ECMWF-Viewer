@@ -184,23 +184,26 @@ def render_step(run_s: str, step: int, grib_path: str, tp_prev_path: str | None,
         save("wpsh500", fr)
     if "wpsh500_wide" in want:
         save("wpsh500_wide", plot.overlay_wpsh(cfg, F, run, step, "wide")[0])
-    if bundle:
-        (out / encode.bundle_name(step)).write_bytes(encode.pack(bundle))
-    snd = 0
+    snd, snd_in_bundle = 0, False
     if sounding.enabled(cfg) and not hourly_only:         # profiles of the Korea box for the app's click-a-point skew-T
         try:
             blob = sounding.build(cfg, F)
-            if blob:
+            if blob and bundle:
+                bundle["snd"] = blob                      # 2026-12-21: inside the step bundle, one R2 write less per step
+                snd, snd_in_bundle = len(blob), True
+            elif blob:
                 (out / f"snd_{step:03d}.bin").write_bytes(blob)
                 snd = len(blob)
         except Exception as e:  # noqa: BLE001           # the sounding never fails the step
             log.warning("%s %s +%d: sounding skipped (%r)", cfg["model_id"], run_s, step, e)
+    if bundle:
+        (out / encode.bundle_name(step)).write_bytes(encode.pack(bundle))
     for p in (grib_path, tp_prev_path):
         if p:
             pathlib.Path(p).unlink(missing_ok=True)
     wpsh = [round(res["H"]), round(res["line_gpm"])] if res.get("drawn") else None
     return {"step": step, "seconds": time.monotonic() - t0, "bytes": sum(sizes.values()) + snd,
-            "images": len(sizes), "wpsh": wpsh, "charts": sorted(sizes), "snd": snd, "bundle": bundle is not None}
+            "images": len(sizes), "wpsh": wpsh, "charts": sorted(sizes), "snd": snd, "snd_in_bundle": snd_in_bundle, "bundle": bundle is not None}
 
 
 def run_summary(cfg: dict, run: dt.datetime, results: list[dict]) -> dict:
@@ -220,7 +223,9 @@ def run_summary(cfg: dict, run: dt.datetime, results: list[dict]) -> dict:
     if any(r.get("bundle") for r in results):
         out["bundle"] = 1                   # images in b_<step>.bin step bundles (2026-12-19; app 0.29)
     if any(r.get("snd") for r in results):
-        out["snd"] = 1                      # the run has sounding files (snd_<step>.bin) for the app's click-a-point skew-T
+        # the run has soundings for the app's click-a-point skew-T: 1 = snd_<step>.bin files, 2 = the "snd" part of the
+        # step bundle (2026-12-21; the app falls back to snd_<step>.bin for a step rendered before the switch)
+        out["snd"] = 2 if any(r.get("snd_in_bundle") for r in results) else 1
     # 편차 maps: listed only when every main step has them (the app then never asks for a missing image)
     want_a = [c["id"] for c in cfg["site"]["charts"] if c["id"].startswith("a_")]
     if want_a and main:
