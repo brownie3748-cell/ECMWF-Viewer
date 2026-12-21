@@ -40,6 +40,8 @@ def run_entry(meta: dict) -> dict:
         e["hr"] = 1                                  # images re-rendered from the 0.1 deg data (2026-12-18; app adds ?v=h)
     if meta.get("cmp"):
         e["cmp"] = meta["cmp"]                       # 강수 비교 maps: {window h: [steps]} (2026-11-28; app 0.13)
+        if meta.get("cmp_bundle"):
+            e["cmpb"] = 1                            # ... inside the step bundles (2026-12-22; app 1.1)
     if meta.get("ext", "png") != "png":
         e["ext"] = meta["ext"]                       # image file type of this run (webp from 2026-11-27; app 0.12)
     if meta.get("partial"):

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from render import config, dfs, store
+from render import config, dfs, encode, kim, store
 
 CFG = config.load(None)
 
@@ -50,14 +50,37 @@ class Vsrt(unittest.TestCase):
             self.assertEqual(v["fc"], "202611260900")
             self.assertEqual(v["frames"]["T1H"], [f"20261126{h:02d}" for h in range(10, 15)])
             self.assertTrue(v["complete"])
-            self.assertTrue(st._get("dfs/vsrt/202611260900/RN1_2026112610.png"))
+            parts = encode.unpack(st._get("dfs/vsrt/202611260900/" + v["pack"]))       # one file per issuance
+            self.assertEqual(len(parts), 30)
+            self.assertEqual(parts["RN1_2026112610"][:4], b"\x89PNG")
+            self.assertLessEqual(st.ops["class_a"], 3)                 # pack, usage, index
             self.assertTrue(any("already published" in x for x in dfs.run(CFG, st, now=now)))
             for h in (11, 12):                                         # newer issuances: the oldest is pruned
                 dfs.run(CFG, st, now=dt.datetime(2026, 11, 26, h, 20))
             man = st.get_json("dfs/index.json")
             self.assertEqual([x["fc"] for x in man["products"]["vsrt"]], ["202611261100", "202611261200"])
-            self.assertIsNone(st._get("dfs/vsrt/202611260900/RN1_2026112610.png"))
+            self.assertIsNone(st._get("dfs/vsrt/202611260900/" + v["pack"]))
             self.assertGreater(st.get_json("_ops/kmadfs-2026-11-26.json")["calls"], 0)
+
+    def test_stopped_run_is_completed_by_the_next(self):
+        class Quota(FakeSession):
+            def get(self, url, timeout=None):
+                if "data1=SKY" in url:
+                    raise kim.QuotaError("daily limit")
+                return super().get(url, timeout)
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict("os.environ", {"KMA_APIHUB_KEY": "k"}), \
+                mock.patch.object(dfs.time, "sleep"):
+            st = store.open_store(CFG, f"local:{d}")
+            now = dt.datetime(2026, 11, 26, 10, 14)
+            with mock.patch.object(dfs.requests, "Session", Quota), self.assertRaises(kim.QuotaError):
+                dfs.run(CFG, st, now=now)
+            v = st.get_json("dfs/index.json")["products"]["vsrt"][-1]
+            self.assertEqual((v["done"], v["pack"], v["complete"]), (["T1H", "PTY"], "b_010.bin", False))
+            with mock.patch.object(dfs.requests, "Session", FakeSession):
+                dfs.run(CFG, st, now=now)
+            v = st.get_json("dfs/index.json")["products"]["vsrt"][-1]
+            self.assertEqual((v["pack"], v["complete"]), ("b_030.bin", True))
+            self.assertEqual(len(encode.unpack(st._get("dfs/vsrt/202611260900/b_030.bin"))), 30)
 
     def test_reference_lost_skips(self):
         """2026-11-26: connection resets lost the "no data" reference and the grey +6 h map was taken as data."""

@@ -210,7 +210,7 @@ function bndSrc(u) {
     const h = await bndHeader(bu), e = h.idx[key];
     if (!e) throw new Error("no image " + key);
     const b = await bndRange(bu, h.base + e[0], h.base + e[0] + e[1] - 1);
-    return URL.createObjectURL(new Blob([b], { type: "image/webp" }));
+    return URL.createObjectURL(new Blob([b], { type: b[0] === 0x89 ? "image/png" : "image/webp" }));   // 초단기 images are PNG
   })();
   bndBlob.set(u, p);
   p.catch(() => bndBlob.delete(u));
@@ -383,7 +383,8 @@ function buildForecastRun(dfs, now) {
       for (const ef of iss.frames[e.vsrt] || []) {
         const step = Math.round((kstKeyDate(ef) - base) / 3600e3);
         if (step < 0) continue;
-        urls[step] = `${state.base}dfs/vsrt/${iss.fc}/${e.vsrt}_${ef}.png`;
+        const dir = `${state.base}dfs/vsrt/${iss.fc}/`, name = `${e.vsrt}_${ef}`;
+        urls[step] = iss.pack ? `bnd:${dir}${iss.pack}#${name}` : `${dir}${name}.png`;      // one file per issuance since 2026-12-22
         srcs[step] = issueLabel("vsrt", iss.fc);
       }
     }
@@ -479,7 +480,9 @@ function buildCompareModels(m, idx, now) {
       for (const [w, steps] of Object.entries(r.cmp)) {
         const u = (rr.urls["cmp" + w] = {});
         for (const s of steps) {
-          if (hours.has(t0 + s * 3600e3)) u[s] = state.base + `${mid}/${r.run}/cmp${w}_${pad3(s)}.${r.ext || "png"}`;
+          if (!hours.has(t0 + s * 3600e3)) continue;
+          const dir = `${state.base}${mid}/${r.run}/`;      // cmpb (2026-12-22): a part of the step bundle
+          u[s] = r.cmpb ? `bnd:${dir}b_${pad3(s)}.bin${r.hr ? "?v=h" : ""}#cmp${w}` : `${dir}cmp${w}_${pad3(s)}.${r.ext || "png"}`;
         }
       }
       return finish(rr);

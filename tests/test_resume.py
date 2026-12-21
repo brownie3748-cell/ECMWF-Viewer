@@ -11,7 +11,9 @@ from unittest import mock
 
 import json
 
-from render import config, kim, pipeline
+import numpy as np
+
+from render import config, encode, kim, pipeline
 from render import store as store_mod
 from render.__main__ import LiveRun, _complete_runs, _poll_plan
 
@@ -77,6 +79,10 @@ def _live(st, rv, sizes, usage, runs=None, mid="kimr", mcfg=KIMR):
     return LiveRun(CFG, mcfg, st, mid, RUN, rv, sizes, {} if runs is None else runs, [mid], usage=usage)
 
 
+def _done(step):
+    return {"step": step, "seconds": 0, "bytes": 3, "images": 1, "wpsh": None}
+
+
 def _step(t, step, chart="msl"):
     img = t / f"{chart}_{step:03d}.png"
     img.write_bytes(b"png")
@@ -84,42 +90,49 @@ def _step(t, step, chart="msl"):
 
 
 class Hook(unittest.TestCase):
-    def test_compare_tp_survives_a_resume(self):
-        """강수 비교 (2026-12-02): a step's precipitation is kept in the store, restored on resume, dropped at the end."""
+    def test_compare_tp_restored_from_the_bundles(self):
+        """강수 비교 (2026-12-22): a resumed KIM run reads the last steps' precipitation from their step bundles."""
         with tempfile.TemporaryDirectory() as t:
             t = pathlib.Path(t)
             st = store_mod.LocalStore(CFG, t / "bucket")
-            usage = kim.new_usage()
-            h = _live(st, 10, {}, usage)
-            r, files = _step(t, 3)
-            h.resume()["on_step"](r, files)
-            tp = t / "3.npz"
-            tp.write_bytes(b"tp3")
-            h.resume()["tp_put"](3, tp)
+            tp = np.full((2, 2), 0.003, np.float32)
+            for s in (0, 1, 2, 3):
+                st.put_bytes(f"kimr/2026112200/b_{s:03d}.bin", encode.pack({"msl": b"x", "tp": pipeline.pack_tp(tp)}), "x")
+            h = _live(st, 10, {}, kim.new_usage())
+            asked = []
+            res = {"done": {str(s): _done(s) for s in range(4)}, "on_step": lambda r, f: None,
+                   "tp_get": lambda d, steps: (asked.extend(steps), h.tp_get(d, steps))}
+            seen = []
+            with mock.patch.object(pipeline.shutil, "rmtree", lambda p, **k: seen.extend(sorted(x.name for x in p.glob("tp/*")))):
+                run(FakeSource(), [0, 1, 2, 3, 4, 5], res, t)
+            self.assertEqual(asked, [1, 2, 3])                           # +0 h is no window start of a missing step
+            self.assertEqual(seen, ["1.npy", "2.npy", "3.npy"])
             h.close(finished=False)
-            again = _live(st, 10, {}, usage)
-            again.resume()["tp_get"](t / "restored", [3])
-            self.assertEqual((t / "restored" / "3.npz").read_bytes(), b"tp3")
-            again.close(finished=True)
-            self.assertIsNone(st.get_bytes("kimr/2026112200/_tp/3.npz"))
 
-    def test_compare_map_published_while_rendering(self):
-        """강수 비교 (2026-12-07): a map drawn mid-run is stored, listed in the partial run and kept on resume."""
+    def test_compare_maps_listed_in_the_partial_run(self):
         with tempfile.TemporaryDirectory() as t:
             t = pathlib.Path(t)
             st = store_mod.LocalStore(CFG, t / "bucket")
-            usage = kim.new_usage()
-            h = _live(st, 10, {}, usage)
+            h = _live(st, 10, {}, kim.new_usage())
             r, files = _step(t, 3)
-            h.resume()["on_step"](r, files)
-            m = t / "cmp1_003.png"
-            m.write_bytes(b"map")
-            h.resume()["on_cmp"]({"step": 3, "window": 1, "bytes": 3}, m)
+            h.on_step(dict(r, bundle=True, cmp=[1, 3]), files)
             h.close(finished=False)
-            self.assertEqual(st.get_bytes("kimr/2026112200/cmp1_003.png"), b"map")
             entry = {x["id"]: x for x in st.get_json("index.json")["models"]}["kimr"]["runs"][0]
-            self.assertEqual((entry["partial"], entry["cmp"]), (True, {"1": [3]}))
-            self.assertEqual(_live(st, 10, {}, usage).resume()["cmp"], {"1": [3]})
+            self.assertEqual((entry["partial"], entry["cmp"], entry["cmpb"]), (True, {"1": [3], "3": [3]}, 1))
+
+    def test_kim_publishes_at_most_every_live_publish_s(self):
+        """2026-12-22: every KIM step rewrote index.json, partial.json and the usage file."""
+        with tempfile.TemporaryDirectory() as t:
+            t = pathlib.Path(t)
+            st = store_mod.LocalStore(CFG, t / "bucket")
+            h = _live(st, 10, {}, kim.new_usage())
+            for s in range(6):
+                h.on_step(*_step(t, s))
+            self.assertEqual(st.ops["class_a"], 6 + 3)                    # six steps, one publication
+            h.close(finished=False)
+            entry = {x["id"]: x for x in st.get_json("index.json")["models"]}["kimr"]["runs"][0]
+            self.assertEqual(entry["steps"], [0, 3])                      # main steps; the hourly ones apart
+            self.assertEqual(entry["hourly_steps"], [1, 2, 4, 5])
 
     def test_steps_and_partial_go_to_the_store(self):
         with tempfile.TemporaryDirectory() as t:

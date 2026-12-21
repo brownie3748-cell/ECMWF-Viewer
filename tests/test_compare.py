@@ -143,26 +143,31 @@ class ForecastGrid(unittest.TestCase):
 
 
 class ModelMaps(unittest.TestCase):
-    def test_compare_charts_from_kept_tp(self):
-        kim = config.for_model(CFG, "kimr")
-        with tempfile.TemporaryDirectory() as t:
-            gdir, rdir = pathlib.Path(t) / "g", pathlib.Path(t) / "r"
-            (gdir / "tp").mkdir(parents=True)
-            rdir.mkdir()
-            lat, lon = np.arange(30, 45.01, 0.5), np.arange(118, 134.01, 0.5)
-            for s in range(0, 7):
-                np.savez(gdir / "tp" / f"{s}.npz", lat=lat, lon=lon, tp=np.full((lat.size, lon.size), s / 1000.0))
-            calls = []
+    def test_compare_frames_from_step_and_earlier_files(self):
+        """KIM: 1 h maps from the step's own input, 3 h maps from an earlier step's file; IFS: 3 h from its own input."""
+        class Fields:
+            def __init__(self, mm):
+                self.lat, self.lon = np.arange(30, 45.01, 0.5), np.arange(118, 134.01, 0.5)
+                self.data = {("tp", 0): np.full((self.lat.size, self.lon.size), mm / 1000.0)}
 
-            class Pool:
-                def submit(self, fn, *a):
-                    calls.append(a)
-                    f = mock.Mock()
-                    f.result.return_value = {"step": a[1], "window": a[2], "bytes": 10}
-                    return f
-            out = pipeline.compare_charts(kim, Pool(), dt.datetime(2026, 11, 28, 0), gdir, rdir)
-            self.assertEqual(out["cmp"], {"1": [1, 2, 3, 4, 5, 6], "3": [3, 4, 5, 6]})
-            self.assertEqual(out["images"], 10)
+            def crop(self, *a):
+                return self
+
+            def __getitem__(self, k):
+                return self.data[k]
+        kim, ifs, run = config.for_model(CFG, "kimr"), config.for_model(CFG, "ifs"), dt.datetime(2026, 11, 28)
+        with tempfile.TemporaryDirectory() as t, \
+                mock.patch.object(pipeline.plot, "chart_compare", lambda c, la, lo, acc, r, s, w: round(float(acc.max()), 2)):
+            d = pathlib.Path(t) / "tp"
+            got = {s: pipeline.compare_frames(kim, Fields(s), Fields(s - 1) if s else None, run, s, d, 0)[0] for s in range(5)}
+            self.assertEqual(got, {0: [], 1: [(1, 1.0)], 2: [(1, 1.0)], 3: [(1, 1.0), (3, 3.0)], 4: [(1, 1.0), (3, 3.0)]})
+            self.assertEqual(pipeline.compare_frames(kim, Fields(9), Fields(8), run, 9, d, 0)[0], [(1, 1.0)])   # +6 h missing
+            self.assertEqual(pipeline.compare_frames(kim, Fields(73), Fields(72), run, 73, d, 0), ([], None))
+            e = pathlib.Path(t) / "ifs"
+            self.assertEqual(pipeline.compare_frames(ifs, Fields(9), Fields(6), run, 9, e, 0)[0], [(3, 3.0)])
+            self.assertFalse(e.exists())                                     # nothing kept for other steps
+        tp = np.array([[0.0, 0.01234567]], np.float32)
+        self.assertLess(np.abs(pipeline.unpack_tp(pipeline.pack_tp(tp)) - tp).max(), 1e-5)
         self.assertEqual(pipeline.compare_windows(config.for_model(CFG, "ifs")), [3])
         self.assertEqual(pipeline.compare_windows(config.for_model(CFG, "aifs")), [])   # owner: AIFS left out
 
