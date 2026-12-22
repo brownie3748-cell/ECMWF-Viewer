@@ -42,7 +42,14 @@
       <div class="vf-row vf-seg" id="vf-lead" role="group" aria-label="예보 시점 선택"></div>
       <div class="vf-head" id="vf-head"></div>
       <div class="vf-list" id="vf-list"></div>
-      <div class="vf-graph" id="vf-graph"></div>
+      <div class="vf-graph" id="vf-graph">
+        <div class="vf-svg" id="vf-svg"></div>
+        <div class="vf-zoom" id="vf-zoom" role="group" aria-label="그래프 확대와 축소">
+          <button id="vf-zout" aria-label="축소" title="축소">－</button>
+          <button id="vf-zin" aria-label="확대" title="확대">＋</button>
+          <button id="vf-reset" aria-label="전체 기간 보기" title="전체 기간 보기">↺</button>
+        </div>
+      </div>
       <p class="vf-note" id="vf-note"></p>
     </section>
 
