@@ -422,7 +422,15 @@ body.verif .models, body.verif .tabs, body.verif .chips, body.verif .run-select,
 .vf-item .mae { font-weight: 700; font-variant-numeric: tabular-nums; }
 .vf-item small { grid-column: 2 / 4; color: var(--muted); font-size: .8rem; }
 .vf-item.off { opacity: .4; }
-.vf-graph svg { display: block; width: 100%; height: auto; margin-top: 8px; }
+body.verif .topbar h1 { margin-right: auto; }            /* no run selector here: keep the buttons at the right edge */
+.vf-svg { touch-action: pan-y; cursor: grab; user-select: none; -webkit-user-select: none; }
+.vf-graph svg { display: block; width: 100%; height: auto; margin-top: 8px; pointer-events: none; }
+.vf-graph .dot { fill: var(--c); }
+.vf-zoom { display: flex; justify-content: flex-end; gap: 6px; }
+.vf-zoom[hidden] { display: none; }
+.vf-zoom button { width: 44px; height: 40px; border: 1.5px solid var(--line); border-radius: 10px; background: var(--card); color: var(--accent-strong);
+  font-size: 1.2rem; font-weight: 700; cursor: pointer; }
+.vf-zoom button:disabled { opacity: .35; cursor: default; }
 .vf-graph text { fill: var(--muted); font-size: 11px; }
 .vf-graph .grid { stroke: var(--line); }
 .vf-graph .day { stroke: var(--muted); stroke-dasharray: 2 3; opacity: .6; }
@@ -433,7 +441,8 @@ body.verif .models, body.verif .tabs, body.verif .chips, body.verif .run-select,
 @media (min-width: 1000px) and (hover: hover) {          /* PC: the graph takes the map's place, left of the controls */
   .vf-graph { position: fixed; left: 16px; top: 72px; width: calc(100vw - var(--rw) - 32px); height: calc(100vh - 88px); padding: 12px;
     background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); }
-  .vf-graph svg { height: 100%; margin: 0; }
+  .vf-svg, .vf-graph svg { height: 100%; margin: 0; }
+  .vf-zoom { position: absolute; top: 12px; right: 12px; }
   .vf-graph text { font-size: 8px; }
   .vf-graph .fc { stroke-width: 1.1; }
   .vf-graph .ob { stroke-width: 1.7; }

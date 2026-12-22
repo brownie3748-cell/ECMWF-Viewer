@@ -2274,7 +2274,12 @@ const VF_MIN = 8;            // fewer common times than this (2 days): no rankin
 const VF_SHARE = 0.7;        // a model with fewer forecasts than this share of the best-covered one is listed apart
 const vf = { data: null, off: new Set() };
 ["city", "var", "lead"].forEach((k) => { vf[k] = localStorage.getItem("vf_" + k); });
-async function loadVerif() { vf.data = await fetchJson("verify/index.json"); renderVerif(); }
+async function loadVerif() {
+  const d = await fetchJson("verify/index.json");
+  if (!d || !vf.data || d.times[0] !== vf.data.times[0]) vf.win = null;      // other valid times: show the whole period again
+  vf.data = d;
+  renderVerif();
+}
 function openVerif() {
   if (state.verif) return;
   stop();
@@ -2333,7 +2338,8 @@ function renderVerif() {
   $("vf-list").innerHTML = "";
   if (!d) {
     $("vf-head").textContent = "검증 자료를 준비하고 있어요";
-    $("vf-graph").innerHTML = "";
+    $("vf-svg").innerHTML = "";
+    $("vf-zoom").hidden = true;
     $("vf-note").textContent = "새 런이 쌓이면 하루쯤 뒤부터 점수가 나와요.";
     return;
   }
@@ -2354,38 +2360,127 @@ function renderVerif() {
     b.onclick = () => { if (!vf.off.delete(m.id)) vf.off.add(m.id); renderVerif(); };      // show / hide its line
     $("vf-list").appendChild(b);
   });
-  $("vf-graph").innerHTML = verifGraph(d);
+  verifDraw();
   const u = d.updated;
   $("vf-note").textContent = `±는 평균 오차로, 작을수록 잘 맞은 모델이에요. 최근 ${d.days}일 03·09·15·21시, 00·12Z 런 기준. ` +
-    `모델과 관측소의 고도 차이는 보정하지 않았어요. 모델을 누르면 선을 숨겨요. 관측: 기상청 ASOS · ${+u.slice(4, 6)}/${+u.slice(6, 8)} ${u.slice(8, 10)}시 갱신`;
+    `모델과 관측소의 고도 차이는 보정하지 않았어요. 모델을 누르면 선을 숨겨요. 그래프는 두 손가락으로 확대하고 좌우로 밀어 볼 수 있어요. 관측: 기상청 ASOS · ${+u.slice(4, 6)}/${+u.slice(6, 8)} ${u.slice(8, 10)}시 갱신`;
 }
-function verifGraph(d) {
-  const W = 400, H = 230, L = 36, R = 6, T = 20, B = 22;
-  const obs = d.obs[vf.city][vf.var], lastObs = obs.reduce((a, x, i) => (x === null ? a : i), -1);
-  if (lastObs < 0) return "";
-  const i0 = Math.max(0, lastObs - d.days * 8 + 1), i1 = Math.min(d.times.length - 1, lastObs + 8);     // and the next 24 h
+// The graph shows the valid times vf.win = [first, last] (indices, fractions while zooming; null = the whole period). Zooming and
+// panning move along the time axis; the value axis follows the lines on screen. The period is kept when the city, element or lead changes.
+const VF_BOX = { W: 400, H: 230, L: 36, R: 6, T: 20, B: 22 };
+const VF_SPAN_MIN = 8;                    // 24 hours
+function verifExtent(d) {
+  const lastObs = d.obs[vf.city][vf.var].reduce((a, x, i) => (x === null ? a : i), -1);
+  return lastObs < 0 ? null : [Math.max(0, lastObs - d.days * 8 + 1), Math.min(d.times.length - 1, lastObs + 8)];     // and the next 24 h
+}
+function verifWin(d) {
+  const ext = verifExtent(d);
+  if (!ext || !vf.win) return ext;
+  const span = Math.min(ext[1] - ext[0], Math.max(VF_SPAN_MIN, vf.win[1] - vf.win[0]));
+  const a = Math.min(ext[1] - span, Math.max(ext[0], vf.win[0]));
+  return [a, a + span];
+}
+function verifDraw() {
+  const d = vf.data, ext = d && verifExtent(d);
+  $("vf-zoom").hidden = !ext;
+  if (!ext) { $("vf-svg").innerHTML = ""; return; }
+  const win = verifWin(d), span = win[1] - win[0], full = span >= ext[1] - ext[0] - 1e-6;
+  vf.win = full ? null : win;
+  $("vf-svg").innerHTML = verifGraph(d, ext, win);
+  $("vf-zin").disabled = span <= VF_SPAN_MIN + 1e-6;
+  $("vf-zout").disabled = $("vf-reset").disabled = full;
+}
+// Zoom by f around the valid time at `at` (default: the middle).
+function verifZoom(f, at) {
+  const [a, b] = verifWin(vf.data), ext = verifExtent(vf.data), c = at === undefined ? (a + b) / 2 : at;
+  const span = Math.min(ext[1] - ext[0], Math.max(VF_SPAN_MIN, (b - a) / f)), k = (c - a) / (b - a);
+  vf.win = [c - k * span, c + (1 - k) * span];
+  verifDraw();
+}
+function verifWire() {
+  const box = $("vf-svg"), pts = new Map();
+  let grab = null, lastTap = null, frame = 0;
+  const ready = () => vf.data && verifExtent(vf.data) && box.firstChild;
+  const frac = (clientX) => {                        // position along the time axis, 0..1 inside the plot
+    const m = box.firstChild.getScreenCTM(), { W, L, R } = VF_BOX;
+    return ((clientX - m.e) / m.a - L) / (W - L - R);
+  };
+  const timeAt = (clientX) => { const [a, b] = verifWin(vf.data); return a + frac(clientX) * (b - a); };
+  const hold = () => { grab = pts.size && ready() ? [...pts.values()].slice(0, 2).map(timeAt) : null; };   // the times under the fingers
+  box.addEventListener("pointerdown", (e) => {
+    if (!ready() || e.button > 0) return;
+    box.setPointerCapture(e.pointerId);
+    pts.set(e.pointerId, e.clientX);
+    const tap = { t: Date.now(), x: e.clientX, y: e.clientY };
+    if (pts.size === 1 && lastTap && tap.t - lastTap.t < 300 && Math.hypot(tap.x - lastTap.x, tap.y - lastTap.y) < 30) {
+      if (vf.win) { vf.win = null; verifDraw(); } else verifZoom(3, timeAt(e.clientX));       // double tap: zoom in / whole period
+      lastTap = null;
+    } else lastTap = pts.size === 1 ? tap : null;
+    hold();
+  });
+  box.addEventListener("pointermove", (e) => {
+    if (!pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, e.clientX);
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      if (!grab || !ready() || grab.length !== Math.min(2, pts.size)) return;
+      const f = [...pts.values()].slice(0, 2).map(frac), [a, b] = verifWin(vf.data);
+      let span = b - a;
+      if (f.length === 2) {
+        const df = f[1] - f[0], dt = grab[1] - grab[0];
+        if (Math.abs(df) < 0.04 || dt / df <= 0) return;             // fingers (nearly) above each other
+        span = Math.min(1e3, Math.max(VF_SPAN_MIN, dt / df));
+      }
+      vf.win = [grab[0] - f[0] * span, grab[0] + (1 - f[0]) * span];
+      verifDraw();
+    });
+  });
+  const end = (e) => { if (pts.delete(e.pointerId)) hold(); };
+  ["pointerup", "pointercancel", "lostpointercapture"].forEach((n) => box.addEventListener(n, end));
+  box.addEventListener("wheel", (e) => {
+    if (!ready()) return;
+    e.preventDefault();
+    verifZoom(e.deltaY < 0 ? 1.2 : 1 / 1.2, timeAt(e.clientX));
+  }, { passive: false });
+  $("vf-zin").onclick = () => verifZoom(1.6);
+  $("vf-zout").onclick = () => verifZoom(1 / 1.6);
+  $("vf-reset").onclick = () => { vf.win = null; verifDraw(); };
+}
+function verifGraph(d, ext, win) {
+  const { W, H, L, R, T, B } = VF_BOX, [w0, w1] = win;
+  const obs = d.obs[vf.city][vf.var];
   const lines = VF_MODELS.filter(([id]) => !vf.off.has(id)).map(([id, , dash]) => [id, dash, ((d.fc[id] || {})[vf.lead] || {})[vf.city]]).filter((x) => x[2]);
-  const vals = [obs, ...lines.map((x) => x[2][vf.var])].flatMap((a) => a.slice(i0, i1 + 1)).filter((x) => x !== null).map((x) => x / 10);
+  const i0 = Math.max(ext[0], Math.floor(w0)), i1 = Math.min(ext[1], Math.ceil(w1));
+  const all = [obs, ...lines.map((x) => x[2][vf.var])];
+  const seen = (a, b) => all.flatMap((s) => s.slice(a, b + 1)).filter((x) => x !== null).map((x) => x / 10);
+  let vals = seen(i0, i1);
+  if (!vals.length) vals = seen(ext[0], ext[1]);
   let lo = Math.min(...vals), hi = Math.max(...vals);
   const step = [1, 2, 5, 10, 20, 50].find((s) => (hi - lo) / s <= 5) || 50;
   lo = Math.floor(lo / step) * step; hi = Math.max(lo + step, Math.ceil(hi / step) * step);
   if (vf.var === "h") hi = Math.min(hi, 100);
-  const x = (i) => L + (W - L - R) * (i - i0) / (i1 - i0), y = (v) => T + (H - T - B) * (hi - v) / (hi - lo);
+  const x = (i) => L + (W - L - R) * (i - w0) / (w1 - w0), y = (v) => T + (H - T - B) * (hi - v) / (hi - lo);
+  const j0 = Math.max(ext[0], i0 - 2), j1 = Math.min(ext[1], i1 + 2);        // lines run on past the edges (clipped)
   const path = (a, gap) => {                       // a missing value breaks the line, except between 6-hourly steps
     let p = "", last = -99;
-    for (let i = i0; i <= i1; i++) if (a[i] !== null) { p += `${i - last > gap ? "M" : "L"}${x(i).toFixed(1)} ${y(a[i] / 10).toFixed(1)}`; last = i; }
+    for (let i = j0; i <= j1; i++) if (a[i] !== null) { p += `${i - last > gap ? "M" : "L"}${x(i).toFixed(1)} ${y(a[i] / 10).toFixed(1)}`; last = i; }
     return p;
   };
-  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="예보와 관측 비교 그래프">`;
+  const close = w1 - w0 <= 28;                     // 3.5 days or less: hours on the axis and a dot at each value
+  const dots = (a, c) => (close ? a.slice(i0, i1 + 1).map((v, k) => (v === null ? "" : `<circle class="dot" style="--c:${c}" r="2" cx="${x(i0 + k).toFixed(1)}" cy="${y(v / 10).toFixed(1)}"/>`)).join("") : "");
+  let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="예보와 관측 비교 그래프"><clipPath id="vf-clip"><rect x="${L}" y="${T - 4}" width="${W - L - R}" height="${H - T - B + 8}"/></clipPath>`;
   for (let v = lo; v <= hi + 1e-6; v += step) s += `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text x="${L - 4}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
   for (let i = i0; i <= i1; i++) {
-    const t = d.times[i];
-    if (t.endsWith("00")) s += `<line class="day" x1="${x(i)}" x2="${x(i)}" y1="${T}" y2="${H - B}"/>`;
-    if (t.endsWith("12")) s += `<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${+t.slice(6, 8)}일</text>`;
+    if (i < w0 || i > w1) continue;
+    const t = d.times[i], h = +t.slice(8), day = `${+t.slice(6, 8)}일`;
+    if (h === 0) s += `<line class="day" x1="${x(i)}" x2="${x(i)}" y1="${T}" y2="${H - B}"/>`;
+    const label = close ? (h === 0 ? day : h % 6 === 0 ? `${h}시` : "") : h === 12 ? day : "";
+    if (label && x(i) > L + 4 && x(i) < W - R - 8) s += `<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${label}</text>`;
   }
-  s += `<text x="${L}" y="12">${VF_VARS.find(([id]) => id === vf.var)[2].replace("%p", "%")}</text><text x="${W - R}" y="12" text-anchor="end">굵은 선: 관측</text>`;
-  for (const [id, dash, c] of lines) s += `<path class="fc" style="--c:var(--${id})" stroke-dasharray="${dash}" d="${path(c[vf.var], 2)}"/>`;
-  return s + `<path class="ob" d="${path(obs, 1)}"/></svg>`;
+  s += `<text x="${L}" y="12">${VF_VARS.find(([id]) => id === vf.var)[2].replace("%p", "%")}</text><text x="${W - R}" y="12" text-anchor="end">굵은 선: 관측</text><g clip-path="url(#vf-clip)">`;
+  for (const [id, dash, c] of lines) s += `<path class="fc" style="--c:var(--${id})" stroke-dasharray="${dash}" d="${path(c[vf.var], 2)}"/>${dots(c[vf.var], `var(--${id})`)}`;
+  return s + `<path class="ob" d="${path(obs, 1)}"/>${dots(obs, "var(--ink)")}</g></svg>`;
 }
 
 // ------------------------------------------------------------------ wiring
@@ -2428,6 +2523,7 @@ function wire() {
   $("compare").onclick = openCompare;
   $("cmp-close").onclick = closeCompare;
   sndWire();
+  verifWire();
   window.addEventListener("resize", sndRefresh);
   $("cmp-prev").onclick = () => { cmpStop(); state.cmp.idx -= 1; cmpRender(); };
   $("cmp-next").onclick = () => { cmpStop(); state.cmp.idx += 1; cmpRender(); };
