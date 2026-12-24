@@ -80,5 +80,5 @@ where the implementation deliberately differs from it.
 | 2026-12-24 | 검증 winner and rain | A best model is named only from 4 days on and when the daily mean error difference exceeds 2.5 standard errors. Rain: 1 mm / 6 h, hits / misses / false alarms. | Thin evidence before. |
 | 2026-12-24 | 초단기 legend | Colour values worked out per issuance from the number grids of the same service (6 more hub calls an hour, no extra write). | The hub images have no legend. |
 | 2026-12-24 | KIM 2 m anomaly | 6.5 K/km between the KIM ground (from surface and sea level pressure) and the ERA5 0.25 deg ground (render/era5_orog.npz). | 3 km terrain against 0.25 deg normals. |
-| 2026-12-24 | Alarms | publish / kim end red when a run still fails 14 h after its time; revive.yml starts tick.yml again when its chain has stopped; the never read ensemble series.json is no longer stored. | Silent failures. |
+| 2026-12-24 | Alarms | publish / kim end red when a run still fails 14 h after its time (for 2 h, to limit mails); revive.yml starts tick.yml again when its chain has stopped; the never read ensemble series.json is no longer stored. | Silent failures. |
 | 2026-12-24 | Open: snow ratio log | The chart title names the logarithm used in the KMA ratio; ln or log10 is UNVERIFIED. | Owner has the manual. |

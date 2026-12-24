@@ -216,6 +216,13 @@ class Manifest(unittest.TestCase):
             self.assertIn("{model}", m["path"])
 
 
+class Alarm(unittest.TestCase):
+    def test_red_only_for_two_hours(self):
+        from render.__main__ import _alarm_due
+        c = dt.datetime(2026, 12, 24)
+        self.assertEqual([h for h in range(12, 20) if _alarm_due(c, c + dt.timedelta(hours=h), 14)], [15, 16])
+
+
 if __name__ == "__main__":
     unittest.main()
 

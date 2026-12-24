@@ -399,6 +399,11 @@ def _hires_pass(args, cfg, st, ready, runs, mine, sizes, work, stage, t_start) -
     return done, notes
 
 
+def _alarm_due(cycle: dt.datetime, now: dt.datetime, after_h: float) -> bool:
+    """A failing run turns the job red for 2 h only: GitHub mails every red job, and the poll starts every 10 min."""
+    return dt.timedelta(hours=after_h) < now - cycle <= dt.timedelta(hours=after_h + 2)
+
+
 def cmd_poll(args, cfg):
     work = pathlib.Path(args.work)
     stage = work / "stage"
@@ -527,7 +532,7 @@ def cmd_poll(args, cfg):
                     log.warning("%s %s: uploads after the failure: %r", mid, rs, e2)
             failed.append(f"{mid}/{rs}: {str(e)[:200]}")
             if not isinstance(e, (kim.QuotaError, store_mod.StorageCapError)) \
-                    and dt.datetime.now(dt.timezone.utc).replace(tzinfo=None) - c > dt.timedelta(hours=cfg["site"]["fail_after_h"]):
+                    and _alarm_due(c, dt.datetime.now(dt.timezone.utc).replace(tzinfo=None), cfg["site"]["fail_after_h"]):
                 overdue.append(f"{mid}/{rs}")
             if isinstance(e, store_mod.StorageCapError):
                 error = str(e)                 # storage cap / request budget: no further uploads this poll
