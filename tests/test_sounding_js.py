@@ -62,6 +62,36 @@ class SoundingMath(unittest.TestCase):
         self.assertAlmostEqual(w["tt"], 36.78, delta=0.05)
         self.assertTrue(400 < w["frz"] < 700)                         # 0 C level between ground and 925 hPa
 
+    def test_cape_under_a_lid(self):
+        """A thin positive layer under a lid is not the LFC: the area above the lid is the CAPE, the lid is CIN."""
+        math = block("// <sounding-math>", "// </sounding-math>")
+        out = node(math + """
+const tk=303.15, tdk=296.15, path=capeCin([{p:1000,t:300},{p:200,t:220}],1000,tk,tdk).path;
+const env=(ds)=>ds.map(([p,d])=>({p,t:interpLn(path,p,"t")-d}));
+const run=(ds)=>{const r=capeCin(env(ds),1000,tk,tdk);return [r.cape,r.cin,r.lfc,r.el];};
+const up=[[700,4],[500,7],[300,6],[200,-3]];
+console.log(JSON.stringify({lid:run([[1000,0],[925,.6],[900,.3],[850,-2.5],[800,-.5],...up]),
+  open:run([[1000,0],[925,.6],[900,.3],[850,1],[800,2],...up])}));""")
+        cape, cin, lfc, el = out["lid"]
+        self.assertTrue(1700 < cape < 2000, cape)                   # 0 before 2026-12-24
+        self.assertTrue(-60 < cin < -10, cin)
+        self.assertTrue(700 < lfc < 800, lfc)
+        self.assertTrue(200 < el < 300, el)
+        cape, cin, lfc, _ = out["open"]
+        self.assertGreater(cape, out["lid"][0])
+        self.assertEqual(cin, 0)
+        self.assertGreater(lfc, 890)
+
+    def test_run_age(self):
+        """The newest run is late once the next one should have been out (gap between runs + 11 h)."""
+        code = block("function parseRun", "function addH") + block("// <run-age>", "// </run-age>")
+        out = node(code + """
+const at=(s)=>parseRun(s).getTime(), six=["2026122306","2026122312","2026122318"], half=["2026122300","2026122312"];
+console.log(JSON.stringify([runAge(six,at("2026122410")),runAge(six,at("2026122412")),runAge(half,at("2026122410")),
+  runAge(half,at("2026122412")),runAge(["2026122318"],at("2026122416"))]));""")
+        self.assertEqual([x["late"] for x in out], [False, True, False, True, False])
+        self.assertEqual([x["h"] for x in out], [16, 18, 22, 24, 22])
+
     def test_sonde_profile(self):
         """A radiosonde file is reduced to the surface and the model's levels; Td is not interpolated across a gap."""
         code = ("const KT0=273.15,D2R=Math.PI/180;" + block("// <sonde-math>", "// </sonde-math>")
