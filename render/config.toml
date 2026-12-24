@@ -120,8 +120,8 @@ credit = "Climate lines: contains modified Copernicus Climate Change Service inf
 [style]
 font_family = "DejaVu Sans"
 title_size = 13
-label_size = 9
-footer_size = 10
+label_size = 11
+footer_size = 12
 credit_size = 7
 model_label = "ECMWF IFS 0.25deg"
 credit = "Adapted from 'ECMWF IFS 15-day Forecast Data' by ECMWF, CC BY 4.0 (https://data.ecmwf.int/forecasts/). Modified: cropped, derived and rendered."
@@ -174,7 +174,7 @@ hatch_width = 0.6
 # (2 m temperature and RH) hold; ratio = a log(RAIN3h) + b by T850 and Tsfc, cut at 0. Source: KMA Numerical Modeling
 # Center, 2024 numerical weather chart manual (owner, 2026-11-22). Not used: model snowfall sf (no KIM), IFS sd
 # (packed in 0.03125 m w.e. steps, measured 2026112200 +24/+27).
-title = "{window}h Snowfall (cm, KMA ratio), 925hPa GPH/T, 1000-850 Thick., Tw {tw}C"
+title = "{window}h Snow (cm, KMA ratio, {log}), 925 GPH/T, 1000-850 Thick., Tw {tw}C"
 ratio_log = "ln"                # natural log first (owner); "log10" if the charts disagree with KMA's
 rain_cutoff_mm3h = 0.25          # KMA rain cut-off (same manual): no snow below this 3 h precipitation, Nov-Apr;
 rain_cutoff_mm3h_warm = 0.5      #   May-Oct. Below it, packing noise of the cumulative tp (0.12-0.24 mm at +123 h,
@@ -303,11 +303,13 @@ msl_interval = 2                  # hPa, black isobars on the 2 m chart (as the 
 smooth_sigma = 1.0                # grid points, on the anomaly (the 0.25 deg climatology is smooth already)
 credit = "Anomaly vs ERA5 1990-2019 climatology: contains modified Copernicus Climate Change Service information 2026 (CC BY 4.0)."
 mask_color = "#d4d4d4"            # 925 / 850 hPa below ground
+height_correct = false            # 2 m T: add lapse x (model height - ERA5 height) to the anomaly (KIM: 3 km against 0.25 deg)
+lapse_k_per_m = 0.0065
 
 [charts.ept]
 # Equivalent potential temperature (classic theta * exp(Lv r / cp T), 2026-12-06; Bolton 1980 before) at 925 / 850 / 700 hPa (owner 2026-11-24). From t and q (IFS and
 # KIM 700 hPa: q from r), so no extra download.
-title = "{level}hPa Equivalent Potential Temperature (K), GPH (gpm), Wind (kt)"
+title = "{level}hPa Theta-e (K, θ·exp(Lv·r/cpT)), GPH (gpm), Wind (kt)"
 # Owner 2026-11-24 (second pass, after the KMA GDAPS 700 hPa theta-e chart): below 279 K white (grey lines only);
 # 3 K bands, the colour family changing every 18 K from low to high: pink -> purple (279-297), purple -> blue
 # (297-315), blue -> yellow-green (315-333); from 333 K (red boundary line) yellow getting redder; above 360 K black.
@@ -409,6 +411,7 @@ aws_tp_pattern = ":APCP:surface:"
 [site]
 retention_runs = 10             # newest complete runs kept on the published site (2.5 days; owner 2026-12-19, was 12 = 3 days)
 lookback_runs = 18              # how many past 6-hourly cycles to consider when polling
+fail_after_h = 14               # a run that still fails to render this long after its run time turns the poll job red
 process_order = ["ifs", "aifs", "aifsens", "ifsens", "gfs", "gefs", "kimg", "kimr", "ifs01"]   # within a cycle: lightest model first (0.1 deg is slowest)
 workers = 4                     # parallel render processes
 live_publish_s = 300            # a run is published step by step: its manifest entry is rewritten at most this often (300 s: 2026-12-21, R2 Class A; was 60 s)
@@ -837,6 +840,8 @@ extent_m = [-568000.0, 559000.0, 140000.0, 1421000.0]
 grid_step_deg = 2
 barb_every = 12
 vector_every = 10
+[models.override.charts.anom]
+height_correct = true
 [models.override.charts.t2m]
 smooth_sigma = 5.0
 [models.override.charts.gz.vorticity]
@@ -1000,7 +1005,7 @@ timeout_s = 25                     # images take 1-3 s (some up to 17 s); a 60 s
 time_budget_min = 15               # stop starting elements after this; the next run resumes
 est_bytes_per_image = 100_000     # size=1000: ~90 KB measured
 credit = "Source: KMA API Hub, 초단기예보 grid images (KOGL Type 1, Korea Meteorological Administration). Unmodified."
-max_calls_per_day = 2000           # own cap; about 900 a day expected (estimated: 6 elements x 6 hours + 1 probe, every hour)
+max_calls_per_day = 2000           # own cap; about 900 a day expected (estimated: 6 elements x 6 hours + 1 probe + 6 legend grids, every hour)
 # Chips: id, label, 초단기 element
 elements = [
   { id = "tmp", label = "기온", vsrt = "T1H" },

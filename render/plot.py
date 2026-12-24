@@ -332,7 +332,7 @@ def chart_msl(cfg, F, run, step, F_prev=None, window_h=None):
     lv = _levels(p, c["interval"])
     widths = [1.6 if (v % c["bold_every"] == 0) else 0.8 for v in lv]
     cs = fr.ax.contour(S.lon, S.lat, p, levels=lv, colors="k", linewidths=widths, transform=PC, zorder=4)
-    _clabel(fr, cs, "a", levels=[v for v in cs.levels if v % c["label_every"] == 0], fmt="%d", fontsize=8,
+    _clabel(fr, cs, "a", levels=[v for v in cs.levels if v % c["label_every"] == 0], fmt="%d", fontsize=11,
                  inline_spacing=2)
     halo = [patheffects.withStroke(linewidth=3, foreground="white")]
     d = fr.dom
@@ -344,7 +344,7 @@ def chart_msl(cfg, F, run, step, F_prev=None, window_h=None):
         for la, lo, val in ext:
             fr.ax.text(lo, la, sym, color=col, fontsize=16, fontweight="bold", ha="center", va="center",
                        transform=PC, zorder=6, path_effects=halo)
-            fr.ax.text(lo, la - 0.9, f"{val:.0f}", color=col, fontsize=9, fontweight="bold", ha="center",
+            fr.ax.text(lo, la - 0.9, f"{val:.0f}", color=col, fontsize=11, fontweight="bold", ha="center",
                        va="center", transform=PC, zorder=6, path_effects=halo)
     title = c["title_with_tp"].format(window=window_h) if F_prev is not None else c["title"]
     if snow:
@@ -394,10 +394,10 @@ def chart_snow(cfg, F, P, run, step, window_h):
     t925 = np.where(under, np.nan, S[("t", 925)] - 273.15)
     cs = fr.ax.contour(S.lon, S.lat, gh, levels=_levels(gh, c["gh_interval"]), colors=c["gh_color"],
                        linewidths=1.0, transform=PC, zorder=3)
-    _clabel(fr, cs, "a", fmt="%d", fontsize=7, colors=c["gh_color"])
+    _clabel(fr, cs, "a", fmt="%d", fontsize=10, colors=c["gh_color"])
     cs = fr.ax.contour(S.lon, S.lat, t925, levels=_levels(t925, c["t_interval"]), colors=c["t_color"],
                        linewidths=0.6, transform=PC, zorder=3)
-    _clabel(fr, cs, "b", fmt="%d", fontsize=7, colors=c["t_color"])
+    _clabel(fr, cs, "b", fmt="%d", fontsize=10, colors=c["t_color"])
     if ("gh", 1000) in S.data:                 # KIM: not fetched (owner 2026-11-23: no thickness, less quota)
         thick = S[("gh", 850)] - S[("gh", 1000)]
         thick = derive.terrain_smooth(thick, S[("msl", 0)], S[("sp", 0)], c.get("smooth_sigma", 0))
@@ -406,7 +406,7 @@ def chart_snow(cfg, F, P, run, step, window_h):
         cs = fr.ax.contour(S.lon, S.lat, thick, levels=lv, colors=c["thickness_color"],
                            linewidths=[1.6 if v == c["thickness_bold"] else 0.7 for v in lv], transform=PC,
                            zorder=3.5)
-        _clabel(fr, cs, "c", fmt="%d", fontsize=7, colors=c["thickness_color"])
+        _clabel(fr, cs, "c", fmt="%d", fontsize=10, colors=c["thickness_color"])
     tw = derive.wet_bulb_c(S[("2t", 0)] - 273.15, S[("2d", 0)] - 273.15, S[("sp", 0)] / 100.0)
     tw = derive.terrain_smooth(tw, S[("msl", 0)], S[("sp", 0)], c.get("smooth_sigma", 0))
     if np.nanmin(tw) < c["tw_line"] < np.nanmax(tw):
@@ -419,7 +419,7 @@ def chart_snow(cfg, F, P, run, step, window_h):
     fr.ax.barbs(S.lon[::n], S.lat[::n], u[sl], v[sl], length=5, linewidth=0.5, color="#333333", alpha=0.7,
                 transform=PC, zorder=5)
     title = c["title"] if ("gh", 1000) in S.data else c["title"].replace(", 1000-850 Thick.", "")
-    fr.header(title.format(window=window_h, tw=c["tw_line"]), run, step)
+    fr.header(title.format(window=window_h, tw=c["tw_line"], log=c["ratio_log"]), run, step)
     return fr
 
 
@@ -478,7 +478,7 @@ def chart_gz(cfg, F, level, run, step, temp_style=None, domain="default"):
         iso = _levels(t, ti)
         cs = fr.ax.contour(S.lon, S.lat, t, levels=iso, colors=fc["isotherm_color"],
                            linewidths=fc["isotherm_width"], transform=PC, zorder=2)
-        _clabel(fr, cs, "b", fmt="%d", fontsize=7, colors=fc["isotherm_color"], inline_spacing=2)
+        _clabel(fr, cs, "b", fmt="%d", fontsize=10, colors=fc["isotherm_color"], inline_spacing=2)
         barb_color = fc["barb_color"]
     elif temp_style == "A":
         lo, hi = c["t_fill_range"][lvkey]
@@ -490,7 +490,7 @@ def chart_gz(cfg, F, level, run, step, temp_style=None, domain="default"):
         if ia:
             cs = fr.ax.contour(S.lon, S.lat, t, levels=_levels(t, ti), colors=ia["color"], linewidths=ia["width"],
                                linestyles="--", transform=PC, zorder=2)
-            _clabel(fr, cs, "b", fmt="%d", fontsize=7, colors=ia["color"], inline_spacing=2)
+            _clabel(fr, cs, "b", fmt="%d", fontsize=10, colors=ia["color"], inline_spacing=2)
     elif temp_style == "V":                      # 500 hPa (KMA style): relative vorticity shading, red dashed isotherms
         vc = c["vorticity"]
         d = fr.dom
@@ -507,7 +507,7 @@ def chart_gz(cfg, F, level, run, step, temp_style=None, domain="default"):
         fr.colorbar(cf, label=vc["unit"], ticks=vl)
         cs = fr.ax.contour(S.lon, S.lat, t, levels=_levels(t, ti), colors=vc["isotherm_color"], linewidths=0.9,
                            linestyles="--", transform=PC, zorder=4)
-        _clabel(fr, cs, "b", fmt="%d", fontsize=7, colors=vc["isotherm_color"])
+        _clabel(fr, cs, "b", fmt="%d", fontsize=10, colors=vc["isotherm_color"])
     else:
         iso_col = "#d00000"
         if wind_fill:
@@ -526,16 +526,16 @@ def chart_gz(cfg, F, level, run, step, temp_style=None, domain="default"):
         tl = _levels(t, ti)
         cs = fr.ax.contour(S.lon, S.lat, t, levels=tl, colors=iso_col, linewidths=0.8, linestyles="--",
                            transform=PC, zorder=4)
-        _clabel(fr, cs, "b", fmt="%d", fontsize=7, colors=iso_col)
+        _clabel(fr, cs, "b", fmt="%d", fontsize=10, colors=iso_col)
     hi_iso = c.get("highlight_isotherm", {})
     hv = hi_iso.get("levels", {}).get(lvkey)
     if hv is not None and np.nanmin(t) < hv < np.nanmax(t):
         cs = fr.ax.contour(S.lon, S.lat, t, levels=[hv], colors=hi_iso["color"], linewidths=hi_iso["width"], linestyles="solid",
                            transform=PC, zorder=4.5)
-        _clabel(fr, cs, "c", fmt="%d", fontsize=8, colors=hi_iso["color"])
+        _clabel(fr, cs, "c", fmt="%d", fontsize=11, colors=hi_iso["color"])
     hl = _levels(gh, c["gh_interval"][lvkey])
     cs = fr.ax.contour(S.lon, S.lat, gh, levels=hl, colors="k", linewidths=1.1, transform=PC, zorder=5)
-    _clabel(fr, cs, "a", fmt="%d", fontsize=8)
+    _clabel(fr, cs, "a", fmt="%d", fontsize=11)
     n = fr.dom["barb_every"]
     sl = (slice(None, None, n), slice(None, None, n))
     fr.ax.barbs(S.lon[::n], S.lat[::n], u[sl], v[sl], length=5, linewidth=0.5, color=barb_color, alpha=0.7,
@@ -580,12 +580,12 @@ def chart_t2m(cfg, F, run, step):
     ts = derive.terrain_smooth(t, S[("msl", 0)], S[("sp", 0)], c.get("smooth_sigma", 0))   # lines only, mountains only
     cs = fr.ax.contour(S.lon, S.lat, ts, levels=_levels(ts, c["interval"]), colors=fc["isotherm_color"],
                        linewidths=fc["isotherm_width"], transform=PC, zorder=2)
-    _clabel(fr, cs, "b", fmt="%d", fontsize=7, colors=fc["isotherm_color"], inline_spacing=2)
+    _clabel(fr, cs, "b", fmt="%d", fontsize=10, colors=fc["isotherm_color"], inline_spacing=2)
     hv = c.get("highlight")
     if hv is not None and np.nanmin(t) < hv < np.nanmax(t):
         cs = fr.ax.contour(S.lon, S.lat, t, levels=[hv], colors=cfg["charts"]["gz"]["highlight_isotherm"]["color"],
                            linewidths=1.4, linestyles="solid", transform=PC, zorder=4.5)
-        _clabel(fr, cs, "a", fmt="%d", fontsize=8)
+        _clabel(fr, cs, "a", fmt="%d", fontsize=11)
     n = fr.dom["barb_every"]
     sl = (slice(None, None, n), slice(None, None, n))
     u = S[("10u", 0)] * MS_TO_KT
@@ -609,13 +609,13 @@ def chart_rh700(cfg, F, run, step):
     gh = S[("gh", 700)]
     cs = fr.ax.contour(S.lon, S.lat, gh, levels=_levels(gh, cfg["charts"]["gz"]["gh_interval"]["700"]),
                        colors="k", linewidths=1.0, transform=PC, zorder=5)
-    _clabel(fr, cs, "a", fmt="%d", fontsize=8)
+    _clabel(fr, cs, "a", fmt="%d", fontsize=11)
     fr.header(c["title"], run, step)
     return fr
 
 
 def chart_ept(cfg, F, level, run, step):
-    """Equivalent potential temperature (K, Bolton 1980) shading with labelled lines, height and wind."""
+    """Equivalent potential temperature (K, derive.theta_e) shading with labelled lines, height and wind."""
     c = cfg["charts"]["ept"]
     fr = Frame(cfg, "default", strong_coast=True)
     S = _sub(F, fr)
@@ -645,14 +645,14 @@ def chart_ept(cfg, F, level, run, step):
     for sel, col in ((ll < lo, c["line_color_cold"]), (ll >= lo, c["line_color"])):
         if sel.any():
             cs = fr.ax.contour(S.lon, S.lat, te, levels=ll[sel], colors=col, linewidths=0.5, transform=PC, zorder=2)
-            _clabel(fr, cs, "b", fmt="%d", fontsize=7, colors=col, inline_spacing=2)
+            _clabel(fr, cs, "b", fmt="%d", fontsize=10, colors=col, inline_spacing=2)
     if np.nanmin(te) < c["bound"] < np.nanmax(te):           # warm, moist air boundary
         cs = fr.ax.contour(S.lon, S.lat, te, levels=[c["bound"]], colors=c["bound_color"],
                            linewidths=c["bound_width"], transform=PC, zorder=4.5)
-        _clabel(fr, cs, "c", fmt="%d", fontsize=8, colors=c["bound_color"])
+        _clabel(fr, cs, "c", fmt="%d", fontsize=11, colors=c["bound_color"])
     cs = fr.ax.contour(S.lon, S.lat, gh, levels=_levels(gh, cfg["charts"]["gz"]["gh_interval"][str(level)]),
                        colors="k", linewidths=1.0, transform=PC, zorder=5)
-    _clabel(fr, cs, "a", fmt="%d", fontsize=8)
+    _clabel(fr, cs, "a", fmt="%d", fontsize=11)
     n = fr.dom["barb_every"]
     sl = (slice(None, None, n), slice(None, None, n))
     fr.ax.barbs(S.lon[::n], S.lat[::n], u[sl], v[sl], length=5, linewidth=0.5, color="#1a1a1a", alpha=0.7,
@@ -684,7 +684,7 @@ def chart_mfc(cfg, F, level, run, step):
     # thin grey divergence contours drawn below coastlines/borders (zorder 3) so they do not hide them
     cs = fr.ax.contour(S.lon, S.lat, val, levels=pl, colors=c["contour_color"], linewidths=c["contour_width"],
                        transform=PC, zorder=2.5)
-    _clabel(fr, cs, "b", fmt="%d", fontsize=6.5, colors=c["contour_color"])
+    _clabel(fr, cs, "b", fmt="%d", fontsize=9.5, colors=c["contour_color"])
     n = fr.dom["vector_every"]
     s = (slice(None, None, n), slice(None, None, n))
     q = fr.ax.quiver(S.lon[::n], S.lat[::n], qu[s], qv[s], color=c["vector_color"], scale=c["vector_scale"],
@@ -783,6 +783,9 @@ def chart_anom(cfg, F, kind, level, run, step, clim):
     cl = lambda k: clim_mod.regrid(clim, k, S.lat, S.lon)   # noqa: E731
     if kind == "t2m":
         a = S[("2t", 0)] - 273.15 - cl("t2m")
+        if c.get("height_correct"):        # a model much finer than ERA5: compare at the model's own height
+            a = a + c["lapse_k_per_m"] * (derive.surface_height(S[("sp", 0)], S[("msl", 0)], S[("2t", 0)])
+                                          - clim_mod.orography(S.lat, S.lon))
     elif kind == "gz500":
         a = S[("gh", 500)] - cl("z500")
     elif kind == "t":
@@ -812,6 +815,6 @@ def chart_anom(cfg, F, kind, level, run, step, clim):
         if lev in cfg["charts"]["gz"]["mask_underground"]:
             z[_underground(S, lev)] = np.nan
     cs = fr.ax.contour(S.lon, S.lat, z, levels=_levels(z, iv), colors="k", linewidths=1.0, transform=PC, zorder=5)
-    _clabel(fr, cs, "a", fmt="%d", fontsize=8)
+    _clabel(fr, cs, "a", fmt="%d", fontsize=11)
     fr.header(s["title"].format(level=level), run, step, c["credit"])
     return fr

@@ -1,0 +1,33 @@
+name: revive
+
+# Second way back for tick.yml, the dispatch loop behind every other job (2026-12-24). GitHub's cron starts each workflow only
+# about once per 12 h (measured), tick's own included. Here every cron start of any of these jobs also restarts tick when
+# no tick run is active or waiting, so the loop is back after the first of seven crons instead of tick's own.
+on:
+  workflow_run:
+    workflows: [publish, kim, forecast, radar, tcomp, sonde]
+    types: [completed]
+
+permissions:
+  actions: write
+
+concurrency:
+  group: revive
+  cancel-in-progress: true
+
+jobs:
+  tick:
+    if: github.event.workflow_run.event == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Start tick.yml if it is not running
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          for s in in_progress queued pending waiting; do
+            n=$(gh api "repos/$REPO/actions/workflows/tick.yml/runs?status=$s&per_page=1" --jq .total_count)
+            if [ "$n" != "0" ]; then echo "tick: $n $s"; exit 0; fi
+          done
+          gh api -X POST "repos/$REPO/actions/workflows/tick.yml/dispatches" -f ref=main && echo "tick restarted"

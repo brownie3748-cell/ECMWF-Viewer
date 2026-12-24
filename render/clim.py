@@ -16,6 +16,7 @@ import concurrent.futures as cf
 import datetime as dt
 import logging
 import os
+import pathlib
 import time
 
 import numpy as np
@@ -262,6 +263,13 @@ def regrid(g: dict, key: str, lat: np.ndarray, lon: np.ndarray) -> np.ndarray:
     f = RegularGridInterpolator((g["lat"], g["lon"]), g[key], bounds_error=False, fill_value=np.nan)
     la, lo = np.meshgrid(lat, lon, indexing="ij")
     return f(np.stack([la.ravel(), lo.ravel()], axis=-1)).reshape(la.shape).astype(np.float32)
+
+
+def orography(lat: np.ndarray, lon: np.ndarray) -> np.ndarray:
+    """ERA5 surface height (m) on a model's lat / lon axes, from render/era5_orog.npz (0.25 deg around Korea; WeatherBench2
+    geopotential_at_surface / 9.80665). NaN outside it."""
+    d = np.load(pathlib.Path(__file__).with_name("era5_orog.npz"))
+    return regrid({"lat": d["lat"], "lon": d["lon"], "z": d["z"].astype(np.float32)}, "z", lat, lon)
 
 
 # ------------------------------------------------------------------ used while drawing (render/ens.py)

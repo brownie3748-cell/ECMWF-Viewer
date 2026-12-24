@@ -188,6 +188,11 @@ def theta_e(t_k: np.ndarray, q: np.ndarray, p_hpa: float) -> np.ndarray:
     return (th * np.exp(2.5e6 * r / (1004.0 * t_k))).astype(np.float32)
 
 
+def surface_height(sp_pa, msl_pa, t2_k, lapse=0.0065):
+    """Model surface height (m) from surface pressure, MSLP and 2 m T with the standard-atmosphere reduction."""
+    return t2_k / lapse * ((msl_pa / sp_pa) ** (287.05 * lapse / 9.80665) - 1.0)
+
+
 def relative_vorticity(u, v, lat, lon):
     """Relative vorticity (s^-1) on a regular lat/lon grid: 1/(a cos(phi)) [dv/dlambda - d(u cos(phi))/dphi]."""
     phi = np.deg2rad(lat)[:, None]

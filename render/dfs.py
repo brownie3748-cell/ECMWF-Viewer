@@ -20,11 +20,13 @@ from __future__ import annotations
 import concurrent.futures as cf
 import datetime as dt
 import hashlib
+import io
 import json
 import logging
 import os
 import time
 
+import numpy as np
 import requests
 
 from . import encode, forecast_grid, kim
@@ -156,6 +158,76 @@ def fetch_element(hub: Hub, product: str, var: str, fc: dt.datetime, now: dt.dat
     return frames
 
 
+# ------------------------------------------------------------------ colour legend
+# The hub's images have no legend. Their palettes are ordered along the scale, so the values of one hour's grid (the number
+# service, same issuance) tell what each colour stands for. Worked out per issuance: the scale may change with the season.
+CODES = ("PTY", "SKY")                 # elements whose values are codes, not amounts
+
+
+def make_legend(var: str, frames: list[bytes], grid: np.ndarray) -> list | None:
+    """[[colour "#rrggbb", value or code], ...] along the scale, for the colours used in `frames`; `grid` (row 0 = south) belongs
+    to frames[0]. None where the colours and the numbers do not go together."""
+    from PIL import Image
+    ims = [Image.open(io.BytesIO(b)) for b in frames]
+    if any(im.mode != "P" for im in ims):
+        return None
+    p = ims[0].getpalette()
+    pal = [tuple(p[i:i + 3]) for i in range(0, len(p), 3)]
+    if any(im.getpalette() != p for im in ims) or (51, 51, 51) not in pal:
+        return None
+    n = pal.index((51, 51, 51))                                       # the scale comes first, then the map colours
+    a = np.asarray(ims[0])
+    ny, nx = grid.shape
+    y = a.shape[0] - 1 - ((np.arange(ny) + 0.5) * a.shape[0] / ny).astype(int)
+    x = ((np.arange(nx) + 0.5) * a.shape[1] / nx).astype(int)
+    c = a[np.ix_(y, x)]
+    ok = (c < n) & (grid > -90)
+    c, g = c[ok], grid[ok]
+    used = sorted({int(i) for im in ims for i in np.unique(np.asarray(im)) if i < n})
+    color = lambda i: "#%02x%02x%02x" % pal[i]                        # noqa: E731
+    ids = [i for i in used if np.count_nonzero(c == i) >= 3]
+    if var in CODES:
+        out = []
+        for i in ids:
+            v, k = np.unique(np.round(g[c == i]), return_counts=True)
+            if k.max() < 0.8 * k.sum():
+                return None
+            out.append([color(i), int(v[k.argmax()])])
+        return out or None
+    med = np.array([np.median(g[c == i]) for i in ids])
+    if len(ids) < 2 or np.any(np.diff(med) < 0):
+        return None
+    fit = np.polyfit(ids, med, 1) if var != "RN1" and len(ids) >= 6 else None      # RN1: uneven steps, whole mm only
+    if fit is not None and np.abs(np.polyval(fit, ids) - med).max() <= max(fit[0], 0.6):       # even steps: every used colour
+        return [[color(i), round(float(np.polyval(fit, i)), 1)] for i in used if i >= ids[0]]
+    return [[color(i), round(float(np.interp(i, ids, med)), 1)] for i in used if ids[0] <= i <= ids[-1]]
+
+
+def legends(hub: "Hub", product: str, fc: dt.datetime, entry: dict, parts: dict) -> dict:
+    """{element: make_legend(...)} of an issuance, one number grid per element; an element without an answer is left out."""
+    cfg = hub.cfg
+    issue = fc.replace(minute=30) if fc.minute >= 30 else fc - dt.timedelta(minutes=fc.minute + 30)     # tmfc = HH30
+
+    def one(var):
+        efs = [ef for ef in entry["frames"].get(var, []) if f"{var}_{ef}" in parts]
+        if not efs:
+            return var, None
+        u = forecast_grid.url(cfg, product, issue, dt.datetime.strptime(efs[0], "%Y%m%d%H"), var) + "&authKey=" + hub.key
+        for _ in range(2):
+            try:
+                r = hub.session.get(u, timeout=hub.d["timeout_s"])
+                hub.usage["calls"] += 1
+                hub.usage["bytes"] += len(r.content)
+                g = forecast_grid.parse(r.content) if r.status_code == 200 else None
+                if g is not None:
+                    return var, make_legend(var, [parts[f"{var}_{ef}"] for ef in efs], g)
+            except Exception as e:  # noqa: BLE001           # a legend never stops the images
+                log.warning("legend %s: %s", var, type(e).__name__)
+        return var, None
+    with cf.ThreadPoolExecutor(3) as ex:
+        return {v: x for v, x in ex.map(one, element_vars(cfg, product)) if x}
+
+
 def usage_key(day: str) -> str:
     return forecast_grid.usage_key(day)     # one daily count with the 강수 비교 forecast grids (same job)
 
@@ -246,6 +318,10 @@ def run(cfg: dict, st, now: dt.datetime | None = None, force: bool = False) -> l
                 entry["done"].append(v)
             else:
                 stopped = False
+                raw = st.get_bytes(f"{d['prefix']}{product}/{fcs}/{entry['pack']}") if entry.get("pack") else None
+                parts = {**(encode.unpack(raw) if raw else {}), **{k.rsplit("/", 1)[-1].rsplit(".", 1)[0]: b for k, b in files.items()}}
+                entry["legend"] = legends(hub, product, fc, entry, parts)
+                lines.append(f"- {product}: legends for {', '.join(entry['legend']) or 'no element'}")
         finally:                                        # also after a quota error: keep the finished elements
             store_pack(entry, product, files)
             drop = []
