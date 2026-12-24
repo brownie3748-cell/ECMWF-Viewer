@@ -190,6 +190,8 @@ dialog.sheet::backdrop { background: rgba(10, 20, 20, .6); }
 .cmp-label { line-height: 1.4; height: calc(2 * 1.4em + 4px); white-space: nowrap; overflow: hidden; }
 .viewer.small.newest { outline: 3px solid var(--accent); }
 .viewer.stale .zoom { opacity: .3; }
+.viewer.wait .zoom { opacity: .3; transition: opacity 0s .15s; }   /* the delay: no flicker for images already here */
+.viewer.failed .zoom { visibility: hidden; }
 #cmp-slider { margin-top: 4px; }
 .dots { display: flex; justify-content: center; gap: 6px; flex-wrap: wrap; }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--line); border: 0; padding: 0; cursor: pointer; }
@@ -235,6 +237,9 @@ dialog.sheet::backdrop { background: rgba(10, 20, 20, .6); }
 .timebar { padding: 6px 12px; }
 .timebar .valid-sub { display: none; }
 .timebar .valid-kst { font-size: 1.25rem; line-height: 1.2; }
+.run-age { font-size: .88rem; margin-top: 2px; }
+.run-age .late { font-weight: 600; background: var(--warn-bg); color: var(--warn-ink); border-radius: 9px; padding: 3px 8px; margin-top: 4px; }
+.run-age .btn { padding: 4px 12px; font-size: .85rem; margin-top: 4px; }
 .timebar .controls { margin: 2px 0 0; }
 .timebar .controls .btn { padding: 2px 14px; min-width: 40px; font-size: .75rem; border-radius: 9px; }
 .timebar #slider { height: 22px; margin: 2px 0; }

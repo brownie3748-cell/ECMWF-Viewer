@@ -223,13 +223,14 @@ function bndSrc(u) {
 }
 // Every image goes through setSrc: a plain URL as before, a bundled one once its bytes have arrived.
 function setSrc(img, u) {
-  img.dataset.u = u;
-  if (!u.startsWith("bnd:")) { img.src = u; return; }
-  bndSrc(u).then((b) => { if (img.dataset.u === u) img.src = b; },
+  img.dataset.u = u;                                         // u: asked for; s: what src holds (a bundle's bytes come later)
+  if (!u.startsWith("bnd:")) { img.dataset.s = u; img.src = u; return; }
+  bndSrc(u).then((b) => { if (img.dataset.u === u) { img.dataset.s = u; img.src = b; } },
     () => { if (img.dataset.u === u && img.onerror) img.onerror(); });
 }
 function clearSrc(img) {
   delete img.dataset.u;
+  delete img.dataset.s;
   img.removeAttribute("src");
 }
 function wpshFor(r, step) {
@@ -350,7 +351,6 @@ function shiftSave() {
 
 // ------------------------------------------------------------------ loading
 async function loadManifest() {
-  setStatus("");
   const res = await fetch(state.base + "index.json?t=" + Date.now(), { cache: "no-store" });
   if (!res.ok) throw new Error("HTTP " + res.status);
   const m = await res.json();
@@ -628,7 +628,9 @@ async function init(keepView, toLatest) {
   try {
     const prev = state.m && run() ? run().run : null;
     const prevValid = state.m && prev ? currentValid() : null;
+    setStatus("");
     state.m = await loadManifest();
+    live.checked = live.all = Date.now();
     await addForecastModel(state.m);
     await addCompareModels(state.m);
     await addGraphModels(state.m);
@@ -644,29 +646,78 @@ async function init(keepView, toLatest) {
   }
 }
 
-// A run still being rendered (partial: its steps so far) is published step by step: while one is in the
-// manifest, the manifest is fetched again every minute and the view keeps its run and valid time.
-const LIVE_REFRESH_MS = 60e3;
+// New runs: the manifest is fetched again every 5 minutes, every minute while a run is still being rendered (partial:
+// its steps so far). The view keeps its run, valid time and zoom; the time card offers the newer run (renderAge).
+const LIVE_REFRESH_MS = 60e3, IDLE_REFRESH_MS = 5 * 60e3;
+const live = { checked: 0, all: 0, busy: false };            // last good check of the manifest / of every index
 const anyPartial = () => state.m && state.m.models.some((x) => x.runs.some((r) => r.partial));
 async function refreshLive() {
-  if (document.hidden || state.timer || $("compare-dlg").open || !anyPartial()) return;
+  const paused = () => document.hidden || state.timer || $("compare-dlg").open;
+  const now = Date.now(), all = now - live.all >= IDLE_REFRESH_MS - 5e3;
+  if (!state.m) return;
+  renderAge();
+  if (live.busy || paused() || (!all && !anyPartial())) return;
+  live.busy = true;
+  const before = state.m;
   try {
     const m = await loadManifest();
-    if (m.generated_utc === state.m.generated_utc) return;
-    const dfs = state.m.models.find((x) => x.kind === "dfs");
-    if (dfs) m.models.push(dfs);                // 초단기 has its own index (forecast.yml), kept as it is
-    m.models.push(...buildCompareModels(m, state.cmpIndex, state.cmpNow));   // model maps of the new runs, same radar hours
-    m.models.push(...(state.graphModels || []));               // KIMG / KIML graphs: their own index (tcomp.yml)
-    const prev = run() ? run().run : null;
-    const prevValid = prev ? currentValid() : null;
-    if (state.timer || $("compare-dlg").open) return;      // started while the manifest loaded
+    live.checked = Date.now();
+    if (!all && m.generated_utc === before.generated_utc) return;
+    const graphs = state.graphModels || [];
+    if (all) {                                  // 초단기, 강수 비교 and KIMG / KIML graphs have their own index files
+      await addForecastModel(m);
+      await addCompareModels(m);
+      await addGraphModels(m);
+      live.all = now;
+    }
+    // not fetched this time, or the fetch failed: keep what the app has
+    if (!m.models.some((x) => x.kind === "dfs")) m.models.push(...before.models.filter((x) => x.kind === "dfs"));
+    if (!m.models.some((x) => x.kind === "cmp")) m.models.push(...buildCompareModels(m, state.cmpIndex, state.cmpNow));
+    if (!all || !state.graphModels.length) { state.graphModels = graphs; m.models.push(...graphs); }
+    if (paused() || state.m !== before) return;            // started, or reloaded, while the files loaded
+    if (JSON.stringify(m.models) === JSON.stringify(before.models)) return;
+    const r = run(), onNewest = r && r.nowStep != null && state.step === r.nowStep;   // 레이더 최신 moves on
+    const valid = !r ? null : onNewest && cmpNowOk(state.cmpIndex, state.cmpNow) ? kstKeyDate(state.cmpNow.slot) : currentValid();
     state.m = m;
     buildModels();
     buildChartPicker();
-    selectModel(state.model, prev, prevValid);
+    selectModel(state.model, r ? r.run : null, valid, false, true);
   } catch (e) {
     console.warn("새로고침 실패", e);
+  } finally {
+    live.busy = false;
+    renderAge();
   }
+}
+
+// <run-age>
+// A model's newest run is late when the next one should have been out: the usual gap between its runs + 11 h (the
+// slowest, the ensembles, are out about 9 h after the run time; estimated).
+function runAge(runs, now) {                    // runs: ["YYYYMMDDHH"], oldest first -> hours since the newest, late?
+  const t = runs.map((r) => parseRun(r).getTime()), gaps = t.slice(1).map((x, i) => (x - t[i]) / 3600e3).filter((g) => g > 0);
+  const h = (now - t[t.length - 1]) / 3600e3;
+  return { h, late: h > (gaps.length ? Math.min(...gaps) : 12) + 11 };
+}
+// </run-age>
+// Time card: the age of the run on screen, a button to a newer run, and a warning when the newest run is late or
+// the app could not check for new runs.
+function renderAge() {
+  const box = $("run-age"), mod = state.m && M(), r = mod && run();
+  box.hidden = !r || !["map", "ens"].includes(kindOf(mod));
+  if (box.hidden) return;
+  const now = Date.now(), newest = mod.runs[mod.runs.length - 1];
+  box.innerHTML = "";
+  const line = (cls, text) => { const d = document.createElement("div"); d.className = cls; d.textContent = text; box.append(d); };
+  line("age", `${runShort(r.run)} 런 · 초기시각 ${Math.max(0, Math.floor((now - parseRun(r.run)) / 3600e3))}시간 전`);
+  if (r !== newest) {
+    const b = document.createElement("button");
+    b.className = "btn";
+    b.textContent = `최신 런 보기: ${runShort(newest.run)}${newest.partial ? " (나오는 중)" : ""}`;
+    b.onclick = () => { stop(); selectModel(state.model, newest.run, currentValid(), false, true); };
+    box.append(b);
+  }
+  if (now - live.checked > 3 * IDLE_REFRESH_MS) line("late", "⚠ 새 런이 나왔는지 확인하지 못하고 있어요");
+  else if (runAge(mod.runs.map((x) => x.run), now).late) line("late", "⚠ 새 런이 늦어지고 있어요");
 }
 
 // 강수 비교 open: fetch compare/now.json every minute; a new 최신 frame rebuilds the 강수 비교 sources. Whoever was on
@@ -715,8 +766,8 @@ function hasValid(r, valid) {
 // findValid (model buttons): use the newest run of the new model that has the exact valid time, e.g.
 // AIFS 00Z +168h -> IFS 12Z +180h (IFS 18Z stops at +144h), IFS 12Z +180h -> AIFS 00Z +168h.
 // Falls back to the kept run / nearest step when no run has that exact time.
-function selectModel(id, keepRun, keepValid, findValid) {
-  if (state.resetZoom) state.resetZoom();                 // a new picture starts unzoomed
+function selectModel(id, keepRun, keepValid, findValid, keepZoom) {
+  if (state.resetZoom && !keepZoom) state.resetZoom();                 // a new picture starts unzoomed
   const has = (x) => x && x.runs.length;
   let mod = state.m.models.find((x) => x.id === id);
   if (!has(mod)) mod = state.m.models.find((x) => x.id === state.m.default_model && has(x)) || state.m.models.find(has);
@@ -1195,7 +1246,10 @@ function render() {
     $("valid-kst").textContent = "–";
     $("valid-sub").textContent = `${chartLabel(state.chart)} · ${r.label || ""}`;
     clearSrc($("img-base"));
+    $("viewer").classList.remove("wait", "failed");
+    $("loading").hidden = true;
     $("img-overlay").hidden = true;
+    renderAge();
     $("steps").innerHTML = "";
     $("steps-count").textContent = "0";
     gridKey = "";
@@ -1259,6 +1313,7 @@ function render() {
   $("wpsh-info").textContent = ov ? info : "";
   const baseUrl = url(r.run, state.chart, state.step);
   showImages($("img-base"), $("img-overlay"), baseUrl, overlayUrl(r, state.step), true, refreshShift);
+  renderAge();
   refreshShift();
 
   const key = runMode ? `${M().id}|runs|${state.chart}|${valid.getTime()}|${(state.cmpHours || []).length}|${M().runs.length}`
@@ -1266,19 +1321,44 @@ function render() {
   if (key !== gridKey) { gridKey = key; buildStepGrid(); prefetch(); } else updateStepGrid();
 }
 
+// The labels change at once, so the picture of another time must not stay behind them: it is dimmed until the asked-for
+// image arrives ("wait") and hidden if that fails ("failed"). Events of an image asked for earlier are ignored (dataset.s).
 function showImages(base, overlay, baseUrl, ovUrl, withSpinner, after) {
-  if (withSpinner) $("loading").hidden = loaded.has(baseUrl);
+  const view = base.closest(".viewer");
+  const spin = (on) => { if (withSpinner) $("loading").hidden = !on; };
   base.onload = () => {
+    if (base.dataset.s !== baseUrl) return;
     loaded.add(baseUrl);
+    view.classList.remove("wait", "failed");
     if ($("status").textContent.startsWith("이미지를")) setStatus("");   // an earlier failed image
     // zoom charts are nearly square: the viewer follows the image's own shape
-    if (base.naturalWidth) base.closest(".viewer").style.aspectRatio = `${base.naturalWidth} / ${base.naturalHeight}`;
-    if (withSpinner) { $("loading").hidden = true; updateStepGrid(); }
+    if (base.naturalWidth) view.style.aspectRatio = `${base.naturalWidth} / ${base.naturalHeight}`;
+    spin(false);
+    if (withSpinner) updateStepGrid();
     if (after) after();
   };
-  base.onerror = () => { if (withSpinner) $("loading").hidden = true; setStatus("이미지를 불러오지 못했어요."); };
-  if (base.dataset.u !== baseUrl) setSrc(base, baseUrl); else if (withSpinner) $("loading").hidden = true;
-  if (ovUrl) { if (overlay.dataset.u !== ovUrl) setSrc(overlay, ovUrl); overlay.hidden = false; } else { overlay.hidden = true; clearSrc(overlay); }
+  base.onerror = (e) => {                                    // no event: the bundle could not be read (setSrc)
+    if (e && base.dataset.s !== baseUrl) return;
+    view.classList.remove("wait");
+    view.classList.add("failed");
+    clearSrc(base);                                          // the next render asks for it again
+    spin(false);
+    setStatus("이미지를 불러오지 못했어요. 인터넷 연결을 확인하고 ⟳ 를 눌러 주세요.");
+  };
+  if (base.dataset.u !== baseUrl) {
+    view.classList.remove("failed");
+    view.classList.add("wait");
+    spin(!loaded.has(baseUrl));
+    setSrc(base, baseUrl);
+  }
+  if (!ovUrl) { overlay.hidden = true; clearSrc(overlay); return; }
+  overlay.onload = () => { if (overlay.dataset.s === ovUrl) overlay.hidden = false; };
+  overlay.onerror = (e) => {
+    if (e && overlay.dataset.s !== ovUrl) return;
+    clearSrc(overlay);
+    if (withSpinner) $("wpsh-info").textContent = "고기압선을 불러오지 못했어요.";
+  };
+  if (overlay.dataset.u !== ovUrl) { overlay.hidden = true; setSrc(overlay, ovUrl); }
 }
 
 // ------------------------------------------------------------------ time controls
@@ -1425,23 +1505,30 @@ function interpLn(pts, p, key) {                                            // p
   }
   return null;
 }
+// Positive areas above the LCL are kept as separate layers: a thin one under a lid is not the LFC. The LFC is the base
+// of the lowest layer with at least 10 % of all positive area; CAPE is the positive area from there up, CIN the
+// negative area below it (the lid included), EL the top of the highest such layer.
 function capeCin(env, p0, tk, tdk) {                                        // env: [{p, t}] (K), parcel from p0
-  const { path, lcl } = parcelPath(p0, tk, tdk);
-  let cape = 0, cin = 0, lfc = null, el = null, state = 0, prev = null;
+  const { path, lcl } = parcelPath(p0, tk, tdk), pos = [];
+  let neg = 0, open = false, prev = null;
   for (const q of path) {
     const te = interpLn(env, q.p, "t");
-    if (te == null) { prev = null; continue; }
+    if (te == null) { prev = null; open = false; continue; }
     const d = q.t - te;
     if (prev) {
-      const dlnp = Math.log(prev.p / q.p), m = (d + prev.d) / 2;
-      if (state === 0) { if (m > 0 && q.p <= lcl.p + 1e-6) { state = 1; lfc = q.p; cape += SM.Rd * m * dlnp; } else if (m < 0) cin += SM.Rd * m * dlnp; }
-      else if (state === 1) { if (m > 0) cape += SM.Rd * m * dlnp; else { state = 2; el = prev.p; } }
+      const m = (d + prev.d) / 2, a = SM.Rd * m * Math.log(prev.p / q.p);
+      if (m > 0 && q.p <= lcl.p + 1e-6) {
+        if (!open) { pos.push({ a: 0, lfc: q.p, el: q.p, cin: neg }); open = true; }
+        const l = pos[pos.length - 1];
+        l.a += a; l.el = q.p;
+      } else { open = false; if (m < 0) neg += a; }
     }
     prev = { p: q.p, d };
   }
-  if (state === 1) el = 200;
-  if (cape < 1) return { cape: 0, cin: 0, lfc: null, el: null, lcl, path };       // no usable positive area
-  return { cape, cin, lfc, el, lcl, path };
+  const total = pos.reduce((x, l) => x + l.a, 0), main = pos.filter((l) => l.a >= 0.1 * total);
+  if (total < 1) return { cape: 0, cin: 0, lfc: null, el: null, lcl, path };      // no usable positive area
+  const cape = pos.slice(pos.indexOf(main[0])).reduce((x, l) => x + l.a, 0);
+  return { cape, cin: main[0].cin, lfc: main[0].lfc, el: main[main.length - 1].el, lcl, path };
 }
 // profile: {sp, t2, td2, u10, v10, lev: [{p, t, td, u, v, gh}] } temperatures in K, wind m/s; levels above ground only
 function analyse(pr) {
@@ -2531,7 +2618,7 @@ function wire() {
   $("compare-dlg").addEventListener("close", cmpStop);
   state.resetZoom = enableZoom($("viewer"), $("zoom"), onPictureTap);
   enableZoom(document.querySelector("#compare-dlg .viewer"), $("cmp-zoom"));
-  document.addEventListener("visibilitychange", () => { if (document.hidden) { stop(); cmpStop(); } });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) { stop(); cmpStop(); } else refreshLive(); });
 
   // Android back button (Capacitor App plugin): close an open sheet first, then leave the app.
   const App = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App;
