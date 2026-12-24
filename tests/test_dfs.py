@@ -62,6 +62,27 @@ class Vsrt(unittest.TestCase):
             self.assertIsNone(st._get("dfs/vsrt/202611260900/" + v["pack"]))
             self.assertGreater(st.get_json("_ops/kmadfs-2026-11-26.json")["calls"], 0)
 
+    def test_legend(self):
+        """The colours follow the scale; the numbers of the same hour say what each stands for."""
+        import io
+
+        import numpy as np
+        from PIL import Image
+
+        def png(a):
+            im = Image.fromarray(a.astype(np.uint8), "P")
+            im.putpalette([*(c for i in range(10) for c in (i, 200 - i, 0)), 51, 51, 51, 9, 9, 9])
+            b = io.BytesIO()
+            im.save(b, "PNG")
+            return b.getvalue()
+        a = np.repeat(np.arange(10), 4)[None, :].repeat(20, 0)                       # ten colour columns, 4 px each
+        g = np.repeat(np.arange(10) * 2.0 - 5, 2)[None, :].repeat(10, 0)              # -5 .. 13 by 2
+        leg = dfs.make_legend("T1H", [png(a)], g)
+        self.assertEqual([v for _, v in leg], [i * 2.0 - 5 for i in range(10)])
+        self.assertEqual(leg[1][0], "#01c700")
+        self.assertIsNone(dfs.make_legend("T1H", [png(a)], g[:, ::-1]))              # does not go together: no legend
+        self.assertEqual(dfs.make_legend("PTY", [png(a // 5)], np.where(g < 5, 0.0, 3.0)), [["#00c800", 0], ["#01c700", 3]])
+
     def test_stopped_run_is_completed_by_the_next(self):
         class Quota(FakeSession):
             def get(self, url, timeout=None):

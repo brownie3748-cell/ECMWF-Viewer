@@ -101,7 +101,7 @@ def render_det(cfg: dict, run: dt.datetime, series: dict, model_label: str, cred
 
 
 def derived(series: dict) -> dict:
-    """series + te850 / te925 (K, Bolton) and pr6 (mm in the 6 h ending at the step, only at steps that are a
+    """series + te850 / te925 (K, derive.theta_e) and pr6 (mm in the 6 h ending at the step, only at steps that are a
     multiple of 6 h with the step 6 h earlier present; small negative packing noise clipped to 0)."""
     out = {}
     for s, f in series.items():
@@ -367,7 +367,6 @@ def render_run(cfg: dict, src: EnsSource, run: dt.datetime, site: pathlib.Path, 
             (rdir / f"{cid}_000.{encode.EXT[out['format']]}").write_bytes(data)
             nbytes += len(data)
             charts.append(cid)
-    (rdir / "series.json").write_text(json.dumps({str(s): v for s, v in series.items()}))
     meta = {"model": model, "run": run_s, "steps": [0], "missing_steps": [], "wpsh": None,
             "render_version": cfg["site"]["render_version"],
             "rendered_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),

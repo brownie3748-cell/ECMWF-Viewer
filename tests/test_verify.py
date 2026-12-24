@@ -15,10 +15,10 @@ IFS = config.for_model(CFG, "ifs")
 RUN = dt.datetime(2026, 12, 20, 0)
 
 
-def fields(t_c=5.0, td_c=0.0, p=1020.0):
+def fields(t_c=5.0, td_c=0.0, p=1020.0, tp_mm=12.3):
     lat, lon = np.arange(30, 45.01, 0.5), np.arange(118, 134.01, 0.5)
     F = grib.Fields(lat, lon)
-    for k, x in (("2t", t_c + 273.15), ("2d", td_c + 273.15), ("msl", p * 100)):
+    for k, x in (("2t", t_c + 273.15), ("2d", td_c + 273.15), ("msl", p * 100), ("tp", tp_mm / 1000)):
         F.data[(k, 0)] = np.full((lat.size, lon.size), x)
     return F
 
@@ -26,14 +26,14 @@ def fields(t_c=5.0, td_c=0.0, p=1020.0):
 class Points(unittest.TestCase):
     def test_wanted_steps(self):
         self.assertEqual([s for s in range(0, 100, 3) if verify.wants(IFS, RUN, s)],
-                         [24, 27, 30, 33, 48, 51, 54, 57, 72, 75, 78, 81])
+                         [18, 21, 24, 27, 30, 33, 42, 45, 48, 51, 54, 57, 66, 69, 72, 75, 78, 81])
         self.assertFalse(verify.wants(IFS, RUN.replace(hour=6), 24))
         self.assertFalse(verify.wants(config.for_model(CFG, "kimr"), RUN, 25))
 
     def test_values_and_meta(self):
         v = verify.point_values(IFS, fields())
         self.assertEqual(len(v), 9)
-        self.assertEqual((v["seoul"][0], v["seoul"][2]), (50, 10200))
+        self.assertEqual((v["seoul"][0], v["seoul"][2], v["seoul"][3]), (50, 10200, 123))
         self.assertAlmostEqual(v["seoul"][1] / 10, 70, delta=1)          # T 5 C, Td 0 C
         F = fields()
         del F.data[("2d", 0)]
@@ -85,6 +85,23 @@ class File(unittest.TestCase):
             self.assertEqual((st.ops["class_a"], len(calls)), (ops + 1, 59))
             self.assertEqual(doc["fc"]["ifs"]["1"]["seoul"]["t"][i["2026122109"]], 24)   # kept
             self.assertEqual(doc["obs"]["seoul"]["p"][i["2026122118"]], 10210)
+
+    def test_rain_of_the_6_h_before(self):
+        pt = {"18": {"seoul": [0, 500, 10200, 20]}, "24": {"seoul": [0, 500, 10200, 75]}, "27": {"seoul": [0, 500, 10200, 90]}}
+        rain = {f"20261221{h:02d}": 0.5 for h in range(4, 10)}                      # 04..09 KST: 3 mm; 10..15 KST not complete
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(tcomp, "fetch_hour", lambda *a: {}):
+            st = store.open_store(CFG, f"local:{d}")
+            st.put_bytes("index.json", json.dumps({"models": [{"id": "ifs", "runs": [{"run": "2026122000"}]}]}).encode(), "x")
+            st.put_bytes("ifs/2026122000/meta.json", json.dumps({"run": "2026122000", "pt": pt}).encode(), "x")
+            st.put_bytes("tcomp/obs.json", json.dumps({"r": {"seoul": rain}}).encode(), "x")
+            verify.run(CFG, st, dt.datetime(2026, 12, 21, 13, 20))
+            doc = st.get_json("verify/index.json")
+            i = {t: k for k, t in enumerate(doc["times"])}
+            r = doc["fc"]["ifs"]["1"]["seoul"]["r"]
+            self.assertEqual(r[i["2026122109"]], 55)                                # +18..+24 h
+            self.assertIsNone(doc["fc"]["ifs"]["1"]["seoul"]["t"][i["2026122103"]])  # +18 h is no forecast of its own
+            self.assertEqual(doc["obs"]["seoul"]["r"][i["2026122109"]], 30)
+            self.assertIsNone(doc["obs"]["seoul"]["r"][i["2026122115"]])
 
 
 if __name__ == "__main__":

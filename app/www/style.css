@@ -233,10 +233,15 @@ dialog.sheet::backdrop { background: rgba(10, 20, 20, .6); }
 .obs-layer .obs-end { stroke: #555; stroke-width: 1; stroke-dasharray: 4 3; }
 .main-tabs button { font-size: .9rem; }
 
-/* time bar card: no grey text, tight spacing, small arrows */
+/* time bar card: tight spacing, small arrows */
 .timebar { padding: 6px 12px; }
-.timebar .valid-sub { display: none; }
+.timebar .valid-sub { color: var(--ink); font-size: .85rem; margin-top: 0; }
 .timebar .valid-kst { font-size: 1.25rem; line-height: 1.2; }
+.dfs-legend { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: center; gap: 0; margin: 6px 8px 2px; font-size: .78rem; }
+.dfs-legend[hidden] { display: none; }
+.dfs-legend .bar { flex: 1 1 0; max-width: 26px; border-top: 12px solid var(--c); text-align: left; white-space: nowrap; width: 0; overflow: visible; line-height: 1.4; }
+.dfs-legend .sw { width: 14px; height: 14px; border-radius: 3px; border: 1px solid var(--line); margin: 1px 4px 0 10px; }
+.dfs-legend .nm { margin-left: 4px; }
 .run-age { font-size: .88rem; margin-top: 2px; }
 .run-age .late { font-weight: 600; background: var(--warn-bg); color: var(--warn-ink); border-radius: 9px; padding: 3px 8px; margin-top: 4px; }
 .run-age .btn { padding: 4px 12px; font-size: .85rem; margin-top: 4px; }
@@ -259,7 +264,7 @@ dialog.sheet::backdrop { background: rgba(10, 20, 20, .6); }
   .topbar h1 { margin-right: auto; }
   .timebar .run-select { grid-area: run; }
   .timebar .run-select select { width: auto; min-width: 140px; padding: 6px 8px; font-size: .85rem; border-radius: 8px; background: var(--card); }
-  :root { --tbh: 100px; --pw: calc(100vw - var(--rw) - 96px); }          /* --pw: width of the picture and the play bar */
+  :root { --tbh: 112px; --pw: calc(100vw - var(--rw) - 96px); }          /* --pw: width of the picture and the play bar */
   main > .viewer { position: fixed; left: 16px; top: 72px; width: var(--pw);
     height: calc(100vh - 72px - var(--tbh) - 40px); aspect-ratio: auto; border: 1px solid var(--line); }
   /* play bar fixed right under the picture, same width */
@@ -452,3 +457,5 @@ body.verif .topbar h1 { margin-right: auto; }            /* no run selector here
   .vf-graph .fc { stroke-width: 1.1; }
   .vf-graph .ob { stroke-width: 1.7; }
 }
+.htab { width: 100%; border-collapse: collapse; margin: 0 0 10px; font-size: .88rem; }
+.htab th, .htab td { text-align: left; vertical-align: top; padding: 5px 4px; border-bottom: 1px solid var(--line); }

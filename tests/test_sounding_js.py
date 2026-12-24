@@ -50,7 +50,8 @@ class SoundingMath(unittest.TestCase):
                    "for(const k in P){const a=analyse(P[k]);o[k]={cape:a.cape,cin:a.cin,li:a.li,k:a.k,tt:a.tt,"
                    "lcl:a.sb.lcl.p,lclAgl:a.lclAgl,frz:a.frz&&a.frz.gpm,lfc:a.sb.lfc};}console.log(JSON.stringify(o));")
         s, w = out["s"], out["w"]
-        self.assertAlmostEqual(s["cape"], 2780, delta=300)            # MetPy 2781 (with virtual temperature)
+        self.assertAlmostEqual(s["cape"], 2952, delta=20)             # MetPy 2952, 5 hPa steps, virtual temperature, dry above 700 hPa
+        self.assertAlmostEqual(s["cin"], -11.15, delta=0.3)           # MetPy -11.15
         self.assertAlmostEqual(s["li"], -7.0, delta=0.3)              # MetPy -7.00
         self.assertAlmostEqual(s["lcl"], 921, delta=2)                # MetPy 921
         self.assertAlmostEqual(s["k"], 37.35, delta=0.1)              # by hand
@@ -67,7 +68,8 @@ class SoundingMath(unittest.TestCase):
         math = block("// <sounding-math>", "// </sounding-math>")
         out = node(math + """
 const tk=303.15, tdk=296.15, path=capeCin([{p:1000,t:300},{p:200,t:220}],1000,tk,tdk).path;
-const env=(ds)=>ds.map(([p,d])=>({p,t:interpLn(path,p,"t")-d}));
+const r0=mixr(1000,tdk-273.15), lcl=lclOf(tk,tdk,1000).p;            // d: how much warmer the parcel is, virtual temperature
+const env=(ds)=>ds.map(([p,d])=>{const t=interpLn(path,p,"t");return {p,t:t-d,tv:virt(t,p>=lcl?r0:mixr(p,t-273.15))-d};});
 const run=(ds)=>{const r=capeCin(env(ds),1000,tk,tdk);return [r.cape,r.cin,r.lfc,r.el];};
 const up=[[700,4],[500,7],[300,6],[200,-3]];
 console.log(JSON.stringify({lid:run([[1000,0],[925,.6],[900,.3],[850,-2.5],[800,-.5],...up]),

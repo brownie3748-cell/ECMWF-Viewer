@@ -182,19 +182,19 @@ function url(runId, chartId, step) {
 // newest BND_KEEP of those are kept (about 100 KB each).
 const BND_KEEP = 400;
 const bndHead = new Map(), bndBlob = new Map();
-async function bndRange(bu, a, b) {
-  const res = await fetch(bu, { headers: { Range: `bytes=${a}-${b}` } });
+async function bndRange(bu, a, b, fresh) {
+  const res = await fetch(bu, { headers: { Range: `bytes=${a}-${b}` }, cache: fresh ? "reload" : "default" });
   if (!res.ok) throw new Error("HTTP " + res.status);
   const buf = new Uint8Array(await res.arrayBuffer());
   return res.status === 206 ? buf : buf.slice(a, b + 1);     // a server that ignores Range sends the whole file
 }
-function bndHeader(bu) {
+function bndHeader(bu, fresh) {
   if (!bndHead.has(bu)) {
     const p = (async () => {
-      let b = await bndRange(bu, 0, 4095);
+      let b = await bndRange(bu, 0, 4095, fresh);
       if (String.fromCharCode(...b.slice(0, 4)) !== "WVB1") throw new Error("bad bundle");
       const n = new DataView(b.buffer, b.byteOffset).getUint32(4, true);
-      if (b.length < 8 + n) b = await bndRange(bu, 0, 7 + n);
+      if (b.length < 8 + n) b = await bndRange(bu, 0, 7 + n, fresh);
       return { base: 8 + n, idx: JSON.parse(new TextDecoder().decode(b.slice(8, 8 + n))) };
     })();
     bndHead.set(bu, p);
@@ -202,15 +202,28 @@ function bndHeader(bu) {
   }
   return bndHead.get(bu);
 }
+// One part of a bundle. The 0.1 deg pass replaces a run's bundles under the same names, so an index read before that points
+// at the wrong bytes: a part that is not what it should be (`good`) is read once more with a fresh index.
+async function bndPart(bu, key, good) {
+  for (const fresh of [false, true]) {
+    if (fresh) bndHead.delete(bu);
+    const h = await bndHeader(bu, fresh), e = h.idx[key];
+    if (!e) continue;
+    const b = await bndRange(bu, h.base + e[0], h.base + e[0] + e[1] - 1, fresh);
+    if (b.length === e[1] && good(b)) return b;
+  }
+  throw new Error("no part " + key);
+}
+const isPng = (b) => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47;
+const isWebp = (b) => String.fromCharCode(...b.slice(0, 4)) === "RIFF"               // its own length must fit too
+  && Math.abs(new DataView(b.buffer, b.byteOffset).getUint32(4, true) + 8 - b.length) <= 1;
 function bndSrc(u) {
   let p = bndBlob.get(u);
   if (p) { bndBlob.delete(u); bndBlob.set(u, p); return p; }      // most recently used last
   const i = u.lastIndexOf("#"), bu = u.slice(4, i), key = u.slice(i + 1);
   p = (async () => {
-    const h = await bndHeader(bu), e = h.idx[key];
-    if (!e) throw new Error("no image " + key);
-    const b = await bndRange(bu, h.base + e[0], h.base + e[0] + e[1] - 1);
-    return URL.createObjectURL(new Blob([b], { type: b[0] === 0x89 ? "image/png" : "image/webp" }));   // 초단기 images are PNG
+    const b = await bndPart(bu, key, (x) => isPng(x) || isWebp(x));
+    return URL.createObjectURL(new Blob([b], { type: isPng(b) ? "image/png" : "image/webp" }));   // 초단기 images are PNG
   })();
   bndBlob.set(u, p);
   p.catch(() => bndBlob.delete(u));
@@ -376,9 +389,9 @@ function issueLabel(product, fc) {        // fc "YYYYMMDDHHMM" KST
 // issuance that has it.
 function buildForecastRun(dfs, now) {
   const base = kstKeyDate(kstKey(now));   // the current hour
-  const r = { run: utcKey(base) + "f", label: "초단기예보", steps: [], urls: {}, srcs: {}, wpsh: null };
+  const r = { run: utcKey(base) + "f", label: "초단기예보", steps: [], urls: {}, srcs: {}, legs: {}, wpsh: null };
   for (const e of dfs.elements) {
-    const id = "dfs_" + e.id, urls = (r.urls[id] = {}), srcs = (r.srcs[id] = {});
+    const id = "dfs_" + e.id, urls = (r.urls[id] = {}), srcs = (r.srcs[id] = {}), legs = (r.legs[id] = {});
     for (const iss of dfs.products.vsrt || []) {          // oldest first: a newer issuance replaces its hours
       for (const ef of iss.frames[e.vsrt] || []) {
         const step = Math.round((kstKeyDate(ef) - base) / 3600e3);
@@ -386,11 +399,40 @@ function buildForecastRun(dfs, now) {
         const dir = `${state.base}dfs/vsrt/${iss.fc}/`, name = `${e.vsrt}_${ef}`;
         urls[step] = iss.pack ? `bnd:${dir}${iss.pack}#${name}` : `${dir}${name}.png`;      // one file per issuance since 2026-12-22
         srcs[step] = issueLabel("vsrt", iss.fc);
+        legs[step] = (iss.legend || {})[e.vsrt] || null;
       }
     }
   }
   r.steps = [...new Set(Object.values(r.urls).flatMap((u) => Object.keys(u).map(Number)))].sort((a, b) => a - b);
   return r;
+}
+// The colours of the 초단기 image on screen (render/dfs.py make_legend: [[colour, value or code], ...]).
+const DFS_UNIT = { dfs_tmp: "℃", dfs_pcp: "mm", dfs_reh: "%", dfs_wsd: "m/s" };
+const DFS_CODES = { dfs_pty: ["없음", "비", "비/눈", "눈", "소나기", "빗방울", "빗방울·눈날림", "눈날림"], dfs_sky: { 1: "맑음", 3: "구름많음", 4: "흐림" } };
+function renderDfsLegend(r) {
+  const box = $("dfs-legend"), leg = r && r.legs ? (r.legs[state.chart] || {})[state.step] : null;
+  box.hidden = !r || !r.legs;
+  box.innerHTML = "";
+  if (box.hidden) return;
+  if (!leg || !leg.length) { box.textContent = "이 발표에는 범례가 없어요"; return; }
+  const add = (cls, text, color) => { const d = document.createElement("span"); d.className = cls; d.textContent = text || ""; if (color) d.style.background = color; box.append(d); return d; };
+  const codes = DFS_CODES[state.chart];
+  if (codes) {
+    leg.forEach(([c, v]) => { if (codes[v]) { add("sw", "", c); add("nm", codes[v]); } });
+    return;
+  }
+  const rain = state.chart === "dfs_pcp", items = rain ? leg.slice(1) : leg;       // the first rain colour is "no rain"
+  if (!items.length) { box.textContent = "비 없음"; return; }
+  let every = Math.ceil(items.length / 7);                   // about 7 numbers, whatever the range
+  if (state.chart === "dfs_tmp") every += every % 2;         // half-degree colours: whole degrees only
+  const lab = (v) => (rain && v < 1 ? "<1" : String(Math.round(v)));
+  let last = null;
+  items.forEach(([c, v], i) => {
+    const t = i % every === 0 && lab(v) !== last ? lab(v) : "";
+    if (t) last = t;
+    add("bar", t, "").style.setProperty("--c", c);
+  });
+  add("nm", DFS_UNIT[state.chart] || "");
 }
 async function addForecastModel(m) {
   try {
@@ -766,8 +808,13 @@ function hasValid(r, valid) {
 // findValid (model buttons): use the newest run of the new model that has the exact valid time, e.g.
 // AIFS 00Z +168h -> IFS 12Z +180h (IFS 18Z stops at +144h), IFS 12Z +180h -> AIFS 00Z +168h.
 // Falls back to the kept run / nearest step when no run has that exact time.
+// The map area on screen: the same for every chart of a domain, except that KIM has its own Korea map; null for graphs.
+function mapKey() {
+  const mod = state.m && M(), c = mod && chartDef(state.chart);
+  return c && kindOf(mod) === "map" ? `${c.domain}|${mod.id.startsWith("kim")}` : null;
+}
 function selectModel(id, keepRun, keepValid, findValid, keepZoom) {
-  if (state.resetZoom && !keepZoom) state.resetZoom();                 // a new picture starts unzoomed
+  const wasMap = mapKey();
   const has = (x) => x && x.runs.length;
   let mod = state.m.models.find((x) => x.id === id);
   if (!has(mod)) mod = state.m.models.find((x) => x.id === state.m.default_model && has(x)) || state.m.models.find(has);
@@ -808,15 +855,16 @@ function selectModel(id, keepRun, keepValid, findValid, keepZoom) {
     }
   }
   $("run").value = String(state.runIdx);
+  if (state.resetZoom && !keepZoom && (!wasMap || wasMap !== mapKey())) state.resetZoom();   // another map starts unzoomed
   setStepNear(keepValid);
   render();
 }
 
 function selectChart(id) {
   stop();
-  if (state.resetZoom) state.resetZoom();
-  const v = currentValid();
+  const v = currentValid(), wasMap = mapKey();
   state.chart = id;
+  if (state.resetZoom && (!wasMap || wasMap !== mapKey())) state.resetZoom();
   localStorage.setItem("chart", id);
   localStorage.setItem("chart_" + kindOf(M()), id);
   if (kindOf(M()) === "map") localStorage.setItem("chart_tab_" + (isAnom(id) ? "anom" : "map"), id);
@@ -1084,7 +1132,7 @@ function currentValid() { return new Date(parseRun(run().run).getTime() + state.
 
 function setStepNear(valid) {
   const steps = stepsFor(run(), state.chart);
-  if (!valid) { state.step = steps[0]; return; }
+  if (!valid) valid = new Date();               // nothing to keep: the time nearest now
   const want = (valid - parseRun(run().run)) / stepMs(run());
   let best = steps[0];
   for (const s of steps) if (Math.abs(s - want) < Math.abs(best - want)) best = s;
@@ -1193,6 +1241,9 @@ function updateStepGrid() {
   $("steps-count").textContent = `${n} / ${total}`;
 }
 
+// Mobile data or the browser's data saver: only the steps around the one on screen are fetched ahead.
+const PREFETCH_NEAR = 6;
+const onMobileData = () => { const c = navigator.connection; return !!c && (c.saveData || c.type === "cellular"); };
 // Download every step of the chart on screen, nearest to the current step first.
 function prefetch() {
   const gen = ++pf.gen;
@@ -1208,6 +1259,7 @@ function prefetch() {
     return;
   }
   const steps = stepsFor(r, state.chart).slice().sort((a, b) => Math.abs(a - state.step) - Math.abs(b - state.step));
+  if (onMobileData()) steps.splice(2 * PREFETCH_NEAR + 1);         // the rest follows as the view moves on
   pf.queue = [];
   steps.forEach((s) => {
     pf.queue.push(url(r.run, state.chart, s));
@@ -1235,6 +1287,12 @@ function pump(gen) {
 }
 
 // ------------------------------------------------------------------ main render
+// " · 3시간 강수": the accumulation of the rain and snow charts differs between models (KIM 1 h, IFS 3 h then 6 h, AIFS 6 h); it
+// ends at the step on screen and starts at the step before.
+function rainWindow(steps, i) {
+  const name = { msl: "강수", snow: "강설" }[state.chart];
+  return name && i > 0 ? ` · ${steps[i] - steps[i - 1]}시간 ${name}` : "";
+}
 let gridKey = "";
 function render() {
   const r = run();
@@ -1249,6 +1307,7 @@ function render() {
     $("viewer").classList.remove("wait", "failed");
     $("loading").hidden = true;
     $("img-overlay").hidden = true;
+    $("dfs-legend").hidden = true;
     renderAge();
     $("steps").innerHTML = "";
     $("steps-count").textContent = "0";
@@ -1296,8 +1355,10 @@ function render() {
     : M().id === "cmp_radar" ? `${nowRange(tmOf(valid), +state.chart.slice(3))} ${chartLabel(state.chart)} 누적 · 레이더${state.step === r.nowStep ? " 최신" : ""} (10분마다)`
     : runMode ? `${chartLabel(state.chart)} 누적 · ${M().label} · ${r.label || runShort(r.run) + " 런"} (+${state.step}h) · 런 ${pos + 1}/${n}`
     : M().kind === "cmp" ? `${fmtUtc(valid)}까지 ${chartLabel(state.chart)} 누적 · ${M().label} · ${r.label || runShort(r.run) + " 런"}`
-    : `${fmtUtc(valid)} · +${state.step}h · ${M().label} ${chartLabel(state.chart)}`
+    : `${fmtUtc(valid)} · +${state.step}h${rainWindow(steps, i)}`
       + (r.partial && r.steps.length ? ` · 나오는 중 (+${Math.max(...r.steps)}h / +${r.final_step}h)` : "");
+
+  renderDfsLegend(r);
 
   // WPSH overlay (any chart on the same map domain as a WPSH overlay)
   const ov = overlayOf(state.chart);
@@ -1318,7 +1379,7 @@ function render() {
 
   const key = runMode ? `${M().id}|runs|${state.chart}|${valid.getTime()}|${(state.cmpHours || []).length}|${M().runs.length}`
     : `${M().id}|${r.run}|${state.chart}|${state.wpsh}|${steps.length}|${r.nowTm || ""}`;   // a live run gains steps
-  if (key !== gridKey) { gridKey = key; buildStepGrid(); prefetch(); } else updateStepGrid();
+  if (key !== gridKey) { gridKey = key; buildStepGrid(); prefetch(); } else { updateStepGrid(); if (onMobileData()) prefetch(); }
 }
 
 // The labels change at once, so the picture of another time must not stay behind them: it is dimmed until the asked-for
@@ -1469,6 +1530,7 @@ function closeCompare() { cmpStop(); $("compare-dlg").close(); }
 const SM = { Rd: 287.04, cp: 1005.7, Lv: 2.5e6, eps: 0.622, g: 9.80665 };
 const esw = (tc) => 6.112 * Math.exp(17.67 * tc / (tc + 243.5));            // hPa, over water (Bolton 1980)
 const mixr = (p, tc) => { const e = esw(tc); return SM.eps * e / (p - e); };
+const virt = (tk, r) => tk * (1 + 0.608 * r);                                // virtual temperature (K), r kg/kg
 function lclOf(tk, tdk, p) {                                                // Bolton (1980) eq. 15, 22
   const tl = 1 / (1 / (tdk - 56) + Math.log(tk / tdk) / 800) + 56;
   return { t: tl, p: p * Math.pow(tl / tk, SM.cp / SM.Rd) };
@@ -1507,14 +1569,15 @@ function interpLn(pts, p, key) {                                            // p
 }
 // Positive areas above the LCL are kept as separate layers: a thin one under a lid is not the LFC. The LFC is the base
 // of the lowest layer with at least 10 % of all positive area; CAPE is the positive area from there up, CIN the
-// negative area below it (the lid included), EL the top of the highest such layer.
-function capeCin(env, p0, tk, tdk) {                                        // env: [{p, t}] (K), parcel from p0
-  const { path, lcl } = parcelPath(p0, tk, tdk), pos = [];
+// negative area below it (the lid included), EL the top of the highest such layer. Buoyancy uses virtual temperature.
+function capeCin(env, p0, tk, tdk) {                                        // env: [{p, t, tv}] (K; no tv: t), parcel from p0
+  const { path, lcl } = parcelPath(p0, tk, tdk), pos = [], r0 = mixr(p0, Math.min(tdk, tk) - 273.15);
+  env = env.map((e) => ({ p: e.p, tv: e.tv || e.t }));
   let neg = 0, open = false, prev = null;
   for (const q of path) {
-    const te = interpLn(env, q.p, "t");
+    const te = interpLn(env, q.p, "tv");
     if (te == null) { prev = null; open = false; continue; }
-    const d = q.t - te;
+    const d = virt(q.t, q.p >= lcl.p ? r0 : mixr(q.p, q.t - 273.15)) - te;
     if (prev) {
       const m = (d + prev.d) / 2, a = SM.Rd * m * Math.log(prev.p / q.p);
       if (m > 0 && q.p <= lcl.p + 1e-6) {
@@ -1533,7 +1596,8 @@ function capeCin(env, p0, tk, tdk) {                                        // e
 // profile: {sp, t2, td2, u10, v10, lev: [{p, t, td, u, v, gh}] } temperatures in K, wind m/s; levels above ground only
 function analyse(pr) {
   const c = (k) => k - 273.15, out = {};
-  const env = [{ p: pr.sp, t: pr.t2 }, ...pr.lev.map((l) => ({ p: l.p, t: l.t }))];
+  const tv = (p, t, td) => (td == null ? t : virt(t, mixr(p, td - 273.15)));      // no dew point (dry upper air): t
+  const env = [{ p: pr.sp, t: pr.t2, tv: tv(pr.sp, pr.t2, pr.td2) }, ...pr.lev.map((l) => ({ p: l.p, t: l.t, tv: tv(l.p, l.t, l.td) }))];
   const at = (p) => pr.lev.find((l) => l.p === p);
   const sfc = capeCin(env, pr.sp, pr.t2, pr.td2);
   out.sb = sfc;
@@ -1628,8 +1692,8 @@ async function sndLoad(model, runId, step, r) {
       let buf = null;
       if (r && r.snd === 2 && r.bnd) {            // 2026-12-21: the sounding is the "snd" part of the step bundle
         try {
-          const bu = `${state.base}${model}/${runId}/b_${pad3(step)}.bin${r.hr ? "?v=h" : ""}`, h = await bndHeader(bu), e = h.idx.snd;
-          if (e) buf = await bndRange(bu, h.base + e[0], h.base + e[0] + e[1] - 1);
+          buf = await bndPart(`${state.base}${model}/${runId}/b_${pad3(step)}.bin${r.hr ? "?v=h" : ""}`, "snd",
+            (x) => String.fromCharCode(...x.slice(0, 4)) === "SND1");
         } catch (err) { buf = null; }             // a step rendered before the switch: snd_<step>.bin below
       }
       if (!buf) {
@@ -2354,16 +2418,22 @@ function enableZoom(viewer, layer, onTap) {
 // forecast 1 / 2 / 3 days ahead at the graph cities. The scores are worked out here. AIFS has 6-hourly steps only, so every
 // model is scored at 03 / 09 / 15 / 21 KST, and at the times that all of them have.
 const VF_MODELS = [["ifs", "IFS", ""], ["aifs", "AIFS", "7 4"], ["gfs", "GFS", "2 3"], ["kimr", "KIM", "9 3 2 3"]];
-const VF_VARS = [["t", "기온", "℃", "높게", "낮게"], ["h", "습도", "%p", "높게", "낮게"], ["p", "해면기압", "hPa", "높게", "낮게"]];
+const VF_VARS = [["t", "기온", "℃", "높게", "낮게"], ["h", "습도", "%p", "높게", "낮게"], ["p", "해면기압", "hPa", "높게", "낮게"], ["r", "강수", "mm", "많게", "적게"]];
 const VF_LEADS = [["1", "1일 전 예보"], ["2", "2일 전 예보"], ["3", "3일 전 예보"]];
 const VF_CITIES = CHIPS.filter(([id]) => id.startsWith("plume_")).map(([id, name]) => [id.slice(6), name]);
-const VF_MIN = 8;            // fewer common times than this (2 days): no ranking yet
+const VF_MIN = 8;            // fewer common times than this (2 days): no scores yet
+const VF_WET = 10;           // 강수: 1 mm (x 10) or more in the 6 h ending at the time counts as rain
+const VF_WET_MIN = 4;        // fewer rainy times than this (observed or forecast): too few to compare
 const VF_SHARE = 0.7;        // a model with fewer forecasts than this share of the best-covered one is listed apart
 const vf = { data: null, off: new Set() };
 ["city", "var", "lead"].forEach((k) => { vf[k] = localStorage.getItem("vf_" + k); });
 async function loadVerif() {
   const d = await fetchJson("verify/index.json");
   if (!d || !vf.data || d.times[0] !== vf.data.times[0]) vf.win = null;      // other valid times: show the whole period again
+  if (d) {                                       // 강수 is missing in files written before 2026-12-24
+    const none = d.times.map(() => null);
+    [d.obs, ...Object.values(d.fc).flatMap((x) => Object.values(x))].forEach((s) => Object.values(s).forEach((c) => { c.r = c.r || none; }));
+  }
   vf.data = d;
   renderVerif();
 }
@@ -2402,8 +2472,21 @@ function verifScores(d, city, v, lead) {
     const few = !main.includes(m), use = few ? m.at : common;
     const e = use.map((i) => (m.s[i] - obs[i]) / 10);
     const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
-    return { id: m.id, name: m.name, n: e.length, few, mae: e.length ? mean(e.map(Math.abs)) : null, bias: e.length ? mean(e) : null };
-  }).filter((m) => m.n).sort((a, b) => a.few - b.few || a.mae - b.mae);
+    const rain = (t) => use.filter((i) => t(m.s[i] >= VF_WET, obs[i] >= VF_WET)).length;
+    const hit = rain((f, o) => f && o), miss = rain((f, o) => !f && o), false_ = rain((f, o) => f && !o);
+    return { id: m.id, name: m.name, n: e.length, few, days: use.map((i) => d.times[i].slice(0, 8)), abs: e.map(Math.abs),
+      hit, miss, false_, csi: hit + miss + false_ ? hit / (hit + miss + false_) : null, mae: e.length ? mean(e.map(Math.abs)) : null, bias: e.length ? mean(e) : null };
+  }).filter((m) => m.n).sort((a, b) => a.few - b.few || (v === "r" ? (b.csi || 0) - (a.csi || 0) : 0) || a.mae - b.mae);
+}
+// Is a really better than b (both at the same times)? The errors of one day go together, so the daily means of the difference
+// are compared: at least 4 days, and a mean beyond 2.5 standard errors.
+function verifClear(a, b) {
+  const day = {};
+  a.days.forEach((k, i) => { (day[k] = day[k] || []).push(b.abs[i] - a.abs[i]); });
+  const x = Object.values(day).map((q) => q.reduce((s, y) => s + y, 0) / q.length), n = x.length;
+  if (n < 4) return false;
+  const m = x.reduce((s, y) => s + y, 0) / n, sd = Math.sqrt(x.reduce((s, y) => s + (y - m) ** 2, 0) / (n - 1));
+  return m > 0 && m > 2.5 * sd / Math.sqrt(n);
 }
 function renderVerif() {
   if (!state.verif) return;
@@ -2432,25 +2515,30 @@ function renderVerif() {
   }
   const sc = verifScores(d, vf.city, vf.var, vf.lead), ranked = sc.filter((m) => !m.few);
   const ready = ranked.length > 1 && ranked[0].n >= VF_MIN;
-  const tie = ready && ranked[1].mae.toFixed(1) === ranked[0].mae.toFixed(1);
+  const rain = vf.var === "r", wet = Math.max(0, ...ranked.map((m) => m.hit + m.miss + m.false_));
   $("vf-head").textContent = !sc.length ? "아직 비교할 예보가 없어요"
-    : !ready ? "자료를 모으는 중이에요" : tie ? "모델 차이가 거의 없어요" : `최근 가장 잘 맞은 모델: ${ranked[0].name}`;
+    : !ready ? `자료를 모으는 중이에요 (${ranked.length ? ranked[0].n : 0} / ${VF_MIN}회)`
+    : rain ? (wet < VF_WET_MIN ? "비가 온 때가 적어 아직 비교하기 어려워요" : "강수 적중 (6시간 1 mm 이상)")
+    : !verifClear(ranked[0], ranked[1]) ? "모델 차이가 뚜렷하지 않아요" : `최근 가장 잘 맞은 모델: ${ranked[0].name}`;
   const max = Math.max(...sc.map((m) => m.mae), 0.1);
-  sc.forEach((m) => {
+  (ready ? sc : []).forEach((m) => {
     const b = document.createElement("button");
     b.className = "vf-item" + (vf.off.has(m.id) ? " off" : "");
     b.style.setProperty("--c", `var(--${m.id})`);
     b.setAttribute("aria-pressed", String(!vf.off.has(m.id)));
     const bias = Math.abs(m.bias) < 0.05 ? "치우침 없음" : `평균 ${Math.abs(m.bias).toFixed(1)}${unit} ${m.bias > 0 ? hi : lo} 예보`;
-    b.innerHTML = `<b>${m.name}</b><span class="bar"><i style="width:${(100 * m.mae / max).toFixed(0)}%"></i></span>` +
+    if (rain) b.innerHTML = `<b>${m.name}</b><span class="bar"><i style="width:${(100 * (m.csi || 0)).toFixed(0)}%"></i></span>` +
+      `<span class="mae">${m.csi === null ? "–" : (100 * m.csi).toFixed(0) + "%"}</span>` +
+      `<small>맞음 ${m.hit} · 놓침 ${m.miss} · 헛예보 ${m.false_} · ${m.n}회 비교${m.few ? " · 자료 적음" : ""}</small>`;
+    else b.innerHTML = `<b>${m.name}</b><span class="bar"><i style="width:${(100 * m.mae / max).toFixed(0)}%"></i></span>` +
       `<span class="mae">±${m.mae.toFixed(1)}${unit}</span><small>${bias} · ${m.n}회 비교${m.few ? " · 자료 적음" : ""}</small>`;
     b.onclick = () => { if (!vf.off.delete(m.id)) vf.off.add(m.id); renderVerif(); };      // show / hide its line
     $("vf-list").appendChild(b);
   });
   verifDraw();
   const u = d.updated;
-  $("vf-note").textContent = `±는 평균 오차로, 작을수록 잘 맞은 모델이에요. 최근 ${d.days}일 03·09·15·21시, 00·12Z 런 기준. ` +
-    `모델과 관측소의 고도 차이는 보정하지 않았어요. 모델을 누르면 선을 숨겨요. 그래프는 두 손가락으로 확대하고 좌우로 밀어 볼 수 있어요. 관측: 기상청 ASOS · ${+u.slice(4, 6)}/${+u.slice(6, 8)} ${u.slice(8, 10)}시 갱신`;
+  $("vf-note").textContent = (rain ? "%는 맞음 ÷ (맞음+놓침+헛예보), 클수록 좋아요. " : "±는 평균 오차, 작을수록 좋아요. 고도 차이는 보정하지 않았어요. ") +
+    `최근 ${d.days}일, 00·12Z 런. 모델을 누르면 선을 숨겨요. 관측: 기상청 ASOS · ${+u.slice(4, 6)}/${+u.slice(6, 8)} ${u.slice(8, 10)}시 갱신`;
 }
 // The graph shows the valid times vf.win = [first, last] (indices, fractions while zooming; null = the whole period). Zooming and
 // panning move along the time axis; the value axis follows the lines on screen. The period is kept when the city, element or lead changes.
@@ -2625,6 +2713,7 @@ function wire() {
   if (App) {
     App.addListener("backButton", () => {
       if ($("compare-dlg").open) closeCompare();
+      else if ($("snd-dlg").open) $("snd-dlg").close();
       else if ($("info-dlg").open) $("info-dlg").close();
       else App.exitApp();
     });

@@ -66,8 +66,8 @@ def valid_hours(cfg: dict, product: str, fc: dt.datetime, hours: list[dt.datetim
     return [v for v in hours if fc < v <= fc + dt.timedelta(hours=h)]
 
 
-def url(cfg: dict, product: str, fc: dt.datetime, ef: dt.datetime) -> str:
-    var = PRODUCTS[product][0]
+def url(cfg: dict, product: str, fc: dt.datetime, ef: dt.datetime, var: str | None = None) -> str:
+    var = var or PRODUCTS[product][0]
     tf = f"{fc:%Y%m%d%H}" if product == "shrt" else f"{fc:%Y%m%d%H%M}"
     return cfg["compare"]["forecast"]["url"].format(cgi=cfg["compare"]["forecast"][product]["cgi"], tmfc=tf,
                                                     tmef=f"{ef:%Y%m%d%H}", var=var)

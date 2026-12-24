@@ -47,6 +47,27 @@ def _hour_rows(text: str) -> dict[int, float]:
     return out
 
 
+def _rain_rows(text: str) -> dict[int, float]:
+    """{stn: mm in the hour} from the same reply: column [15] RN; -9 = no rain, taken as 0 where the station reports TA."""
+    ta, out = _hour_rows(text), {}
+    for line in text.splitlines():
+        c = line.split()
+        if line.startswith("#") or len(c) < 16:
+            continue
+        try:
+            stn, rn = int(c[1]), float(c[15])
+        except ValueError:
+            continue
+        if stn in ta and rn < 200:
+            out[stn] = max(rn, 0.0)
+    return out
+
+
+def _hour_both(text: str) -> dict | None:
+    t = _hour_rows(text)
+    return {"t": t, "r": _rain_rows(text)} if t else None
+
+
 def fetch_hour(cfg: dict, session, hour_kst: dt.datetime, parse=_hour_rows) -> dict | None:
     """One hour of every ASOS station, read by `parse` ({stn: value}); None when the hub does not answer."""
     key = os.environ.get("KMA_APIHUB_KEY", "")
@@ -72,6 +93,7 @@ def update_obs(cfg: dict, st, now_kst: dt.datetime) -> tuple[dict, str]:
     pts = _ens_points(cfg)
     obs = st.get_json(c["prefix"] + "obs.json") or {}
     data = {p["id"]: dict(obs.get("t", {}).get(p["id"], {})) for p in pts}
+    rain = {p["id"]: dict(obs.get("r", {}).get(p["id"], {})) for p in pts}       # 검증 tab (render/verify.py)
     last = now_kst.replace(minute=0, second=0, microsecond=0)
     if now_kst.minute < c["obs_delay_min"]:
         last -= dt.timedelta(hours=1)
@@ -83,18 +105,19 @@ def update_obs(cfg: dict, st, now_kst: dt.datetime) -> tuple[dict, str]:
     for h in reversed(want):
         if time.monotonic() - t0 > c["time_budget_min"] * 60:
             break
-        rows = fetch_hour(cfg, session, h)
+        rows = fetch_hour(cfg, session, h, _hour_both)
         if rows is None:
             continue
         got += 1
         for p in pts:
-            if p["stn"] in rows:
-                data[p["id"]][f"{h:%Y%m%d%H}"] = rows[p["stn"]]
+            for d, new in ((data, rows["t"]), (rain, rows["r"])):
+                if p["stn"] in new:
+                    d[p["id"]][f"{h:%Y%m%d%H}"] = new[p["stn"]]
     keep = f"{first:%Y%m%d%H}"
-    data = {k: dict(sorted((h, v) for h, v in d.items() if h >= keep)) for k, d in data.items()}
+    data, rain = ({k: dict(sorted((h, v) for h, v in d.items() if h >= keep)) for k, d in x.items()} for x in (data, rain))
     newest = max((h for d in data.values() for h in d), default="")
     doc = {"schema": 1, "tz": "KST", "generated_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-           "stn": {p["id"]: p["stn"] for p in pts}, "t": data}
+           "stn": {p["id"]: p["stn"] for p in pts}, "t": data, "r": rain}
     st.put_bytes(c["prefix"] + "obs.json", json.dumps(doc, separators=(",", ":")).encode(), "no-cache, max-age=0")
     return doc, f"- obs: {got} / {len(want)} hours fetched, newest {newest or '-'} KST, {time.monotonic() - t0:.0f} s (measured)"
 

@@ -1,6 +1,6 @@
-"""검증 tab: how close each model's 2 m T, 2 m RH and MSLP came to the ASOS observations at the graph cities.
+"""검증 tab: how close each model's 2 m T, 2 m RH, MSLP and 6 h precipitation came to the ASOS observations at the graph cities.
 
-    <model>/<run>/meta.json "pt"   the run's city values at +24..+81 h (render_step / run_summary; no R2 write of its own)
+    <model>/<run>/meta.json "pt"   the run's city values at +18..+81 h (render_step / run_summary; no R2 write of its own)
     verify/index.json              3-hourly series of the last days: observations, and per model and lead day the forecast
 
 Lead day N is the 00 / 12Z run whose lead is 24N to 24N + 11 h, so every valid time has one forecast per model and lead day and
@@ -23,22 +23,23 @@ from .gefs import bilinear
 log = logging.getLogger(__name__)
 KST = dt.timedelta(hours=9)
 VARS = ("t", "h", "p")                       # 2 m T (C), 2 m RH (%), MSLP (hPa), stored x 10 as integers
+RAIN, RAIN_H = "r", 6                        # precipitation (mm x 10) of the 6 h ending at the valid time
 
 
 def wants(cfg: dict, run: dt.datetime, step: int) -> bool:
     c = cfg["verify"]
     return cfg["model_id"] in c["models"] and run.hour in c["run_hours"] and step % c["every_h"] == 0 \
-        and any(24 * d <= step < 24 * d + 12 for d in c["lead_days"])
+        and any(24 * d - RAIN_H <= step < 24 * d + 12 for d in c["lead_days"])
 
 
 def point_values(cfg: dict, F) -> dict[str, list[int | None]]:
-    """{city: [T, RH, MSLP]} (x 10) of one step, bilinear on the model grid; None where a field is missing."""
+    """{city: [T, RH, MSLP, precipitation since the run start (mm)]} (x 10) of one step, bilinear on the model grid; None where a field is missing."""
     out = {}
     for p in tcomp._ens_points(cfg):
         v = {k: bilinear(F[(k, 0)], F.lat, F.lon, p["lat"], p["lon"]) if (k, 0) in F.data else np.nan
-             for k in ("2t", "2d", "msl")}
+             for k in ("2t", "2d", "msl", "tp")}
         t, td = v["2t"] - 273.15, v["2d"] - 273.15
-        vals = (t, float(derive.rh_from_dewpoint(t, td)), v["msl"] / 100.0)
+        vals = (t, float(derive.rh_from_dewpoint(t, td)), v["msl"] / 100.0, v["tp"] * 1000.0)
         out[p["id"]] = [round(x * 10) if np.isfinite(x) else None for x in vals]
     return out
 
@@ -75,6 +76,20 @@ def _regrid(old: dict, t_old: list[str], keys: list[str]) -> dict:
             for city, d in old.items()}
 
 
+def _fill(base: dict, old: dict) -> dict:
+    """The new file's series with what the old file has (an element added later stays empty)."""
+    for city, d in old.items():
+        if city in base:
+            base[city].update({v: a for v, a in d.items() if v in base[city]})
+    return base
+
+
+def _rain_obs(hourly: dict, s: dt.datetime) -> int | None:
+    """Observed mm (x 10) of the 6 h ending at s from tcomp/obs.json's hourly values; None if an hour is missing."""
+    x = [hourly.get(f"{s - dt.timedelta(hours=h):%Y%m%d%H}") for h in range(RAIN_H)]
+    return None if None in x else round(sum(x) * 10)
+
+
 def run(cfg: dict, st, now_kst: dt.datetime | None = None) -> list[str]:
     c = cfg["verify"]
     now_kst = now_kst or (dt.datetime.now(dt.timezone.utc).replace(tzinfo=None) + KST)
@@ -87,8 +102,8 @@ def run(cfg: dict, st, now_kst: dt.datetime | None = None) -> list[str]:
     keys = [f"{s:%Y%m%d%H}" for s in slots]
     at = {k: i for i, k in enumerate(keys)}
     t_old = old.get("times", [])
-    empty = lambda: {p["id"]: {v: [None] * len(keys) for v in VARS} for p in pts}  # noqa: E731
-    obs = {**empty(), **_regrid(old.get("obs", {}), t_old, keys)}
+    empty = lambda: {p["id"]: {v: [None] * len(keys) for v in (*VARS, RAIN)} for p in pts}  # noqa: E731
+    obs = _fill(empty(), _regrid(old.get("obs", {}), t_old, keys))
     # observations: one API Hub call per missing valid time (all stations in one reply), newest first
     session, calls, t0 = requests.Session(), 0, time.monotonic()
     for s in reversed(slots):
@@ -102,13 +117,18 @@ def run(cfg: dict, st, now_kst: dt.datetime | None = None) -> list[str]:
         for p in pts:
             for v, x in zip(VARS, (rows or {}).get(p["stn"], [None] * 3)):
                 obs[p["id"]][v][i] = x
+    hourly = (st.get_json(cfg["tcomp"]["prefix"] + "obs.json") or {}).get("r", {})
+    for i, s in enumerate(slots):
+        for p in pts:
+            if obs[p["id"]][RAIN][i] is None:
+                obs[p["id"]][RAIN][i] = _rain_obs(hourly.get(p["id"], {}), s)
     # forecasts: the city values in the meta.json of the runs not read yet
     man = {m["id"]: m for m in (st.get_json("index.json") or {}).get("models", [])}
     fc, seen, new = {}, {}, 0
     cut = f"{slots[0] - KST - dt.timedelta(days=max(c['lead_days']) + 1):%Y%m%d%H}"
     for mid in c["models"]:
         was = old.get("fc", {}).get(mid, {})
-        fc[mid] = {str(d): {**empty(), **_regrid(was.get(str(d), {}), t_old, keys)} for d in c["lead_days"]}
+        fc[mid] = {str(d): _fill(empty(), _regrid(was.get(str(d), {}), t_old, keys)) for d in c["lead_days"]}
         seen[mid] = [r for r in old.get("runs", {}).get(mid, []) if r >= cut]
         for e in man.get(mid, {}).get("runs", []):
             rs = e["run"]
@@ -120,12 +140,17 @@ def run(cfg: dict, st, now_kst: dt.datetime | None = None) -> list[str]:
             t_run = dt.datetime.strptime(rs, "%Y%m%d%H") + KST
             for step, cities in pt.items():
                 i = at.get(f"{t_run + dt.timedelta(hours=int(step)):%Y%m%d%H}")
-                if i is None:
+                if i is None or int(step) % 24 >= 12:        # +18 / +21 h etc.: only the start of a 6 h window
                     continue
                 for city, vals in cities.items():
-                    if city in obs:
-                        for v, x in zip(VARS, vals):
-                            fc[mid][str(int(step) // 24)][city][v][i] = x
+                    if city not in obs:
+                        continue
+                    to = fc[mid][str(int(step) // 24)][city]
+                    for v, x in zip(VARS, vals):
+                        to[v][i] = x
+                    ago = pt.get(str(int(step) - RAIN_H), {}).get(city, [])
+                    if len(vals) > 3 and len(ago) > 3 and None not in (vals[3], ago[3]):
+                        to[RAIN][i] = max(0, vals[3] - ago[3])
             seen[mid].append(rs)
             new += 1
     doc = {"schema": 1, "tz": "KST", "updated": f"{now_kst:%Y%m%d%H%M}", "days": c["days"], "times": keys,

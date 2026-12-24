@@ -48,6 +48,15 @@ Borders are drawn for orientation only and do not imply any opinion on the legal
 of any territory or its frontiers.
 
 
+GFS and GEFS (NOAA)
+-------------------
+Charts labelled "GFS" and graphs labelled "GEFS" are derived from the Global Forecast System and the Global Ensemble
+Forecast System of the National Centers for Environmental Prediction (NCEP), National Oceanic and Atmospheric
+Administration (NOAA), U.S. Department of Commerce, read from NOAA's public data services.
+NOAA data are in the public domain (17 U.S.C. 105); use does not imply endorsement by NOAA or the National Weather Service.
+Modifications: fields cropped, derived quantities computed, charts and graphs rendered. Not an official NOAA product.
+
+
 KIM (Korea Meteorological Administration)
 -----------------------------------------
 Charts labelled "KIM global" / "KIM regional" are derived from the Korean Integrated Model (KIM) forecasts
@@ -62,6 +71,7 @@ Climate lines on the ensemble graphs and the 편차 (anomaly) maps
 -----------------------------------------------------------------
 ERA5 Reanalysis Data (Modified)
 Contains modified Copernicus Climate Change Service information 2026.
+The ERA5 surface height (render/era5_orog.npz, from the same source) corrects the KIM 2 m anomaly for height.
 Changes made: the ERA5 1990-2019 6-hourly climatology (as published by WeatherBench2,
 https://storage.googleapis.com/weatherbench2/) is interpolated to the graph points and cropped to the map area,
 theta-e is computed from its mean temperature and humidity, and forecast-minus-climatology anomalies are drawn.

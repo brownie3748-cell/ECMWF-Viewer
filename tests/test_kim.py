@@ -123,6 +123,22 @@ class Config(unittest.TestCase):
         self.assertLess(nbytes, CFG["kma_quota"]["max_bytes_per_day"])
 
 
+class Height(unittest.TestCase):
+    """KIM 2 m temperature anomaly: the height difference to ERA5's 0.25 deg ground is taken out."""
+
+    def test_surface_height(self):
+        from render import derive
+        h = derive.surface_height(np.array([1013.25e2, 900e2]), np.array([1013.25e2, 1013.25e2]), np.array([288.15, 281.65]))
+        self.assertAlmostEqual(float(h[0]), 0, delta=1)
+        self.assertAlmostEqual(float(h[1]), 988, delta=25)           # standard atmosphere: 900 hPa = 988 m
+
+    def test_orography(self):
+        from render import clim
+        z = clim.orography(np.array([37.7, 36.0]), np.array([128.7, 124.5]))
+        self.assertTrue(400 < z[0, 0] < 1100, z)                        # Taebaek mountains
+        self.assertLess(abs(float(z[1, 1])), 30)                        # Yellow Sea
+
+
 if __name__ == "__main__":
     unittest.main()
 

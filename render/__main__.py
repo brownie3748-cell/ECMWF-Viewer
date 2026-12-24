@@ -492,10 +492,10 @@ def cmd_poll(args, cfg):
                       and k.split("/")[0] in model_ids} - listed - todo_prefixes - resumable)
     for pfx in orphans:
         st.delete_prefix(pfx, sizes)
-    if "NOTICE.txt" not in sizes:
+    if sizes.get("NOTICE.txt") != (site.ROOT / "NOTICE").stat().st_size:      # missing, or an older text
         site.write_notice(cfg, st)
     # 2) render + upload, newest cycle first, within the time budget
-    rendered, skipped, late, failed = [], [], [], []
+    rendered, skipped, late, failed, overdue = [], [], [], [], []
     queue = list(todo)
     while queue:
         c, mid = queue.pop(0)
@@ -526,6 +526,9 @@ def cmd_poll(args, cfg):
                 except Exception as e2:  # noqa: BLE001
                     log.warning("%s %s: uploads after the failure: %r", mid, rs, e2)
             failed.append(f"{mid}/{rs}: {str(e)[:200]}")
+            if not isinstance(e, (kim.QuotaError, store_mod.StorageCapError)) \
+                    and dt.datetime.now(dt.timezone.utc).replace(tzinfo=None) - c > dt.timedelta(hours=cfg["site"]["fail_after_h"]):
+                overdue.append(f"{mid}/{rs}")
             if isinstance(e, store_mod.StorageCapError):
                 error = str(e)                 # storage cap / request budget: no further uploads this poll
             if isinstance(e, kim.QuotaError):  # hub or own daily limit: no other KIM run can start this poll
@@ -595,6 +598,8 @@ def cmd_poll(args, cfg):
     _summary("\n".join(lines))
     if error:
         sys.exit(f"storage guard: {error}")
+    if overdue:                                  # everything else is published: now show the run as failed in GitHub
+        sys.exit(f"still failing {cfg['site']['fail_after_h']} h after the run time: {', '.join(overdue)}")
 
 
 def cmd_render_run(args, cfg):
