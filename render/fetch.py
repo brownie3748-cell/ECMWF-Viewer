@@ -53,7 +53,8 @@ def hourly_steps(run_hour: int, cfg: dict) -> list[int]:
 def is_hourly_only(step: int, cfg: dict) -> bool:
     """A surface-only step (data.hourly): only data.hourly.params are fetched, only its charts drawn."""
     h = cfg["data"].get("hourly")
-    return bool(h) and 0 < step <= h["until_h"] and step % cfg["data"]["publish_every_h"] != 0
+    # not limited to until_h: a partial run begun with a longer hourly range keeps its steps classed right
+    return bool(h) and step > 0 and step % cfg["data"]["publish_every_h"] != 0
 
 
 def tp_window(step: int, cfg: dict) -> int:

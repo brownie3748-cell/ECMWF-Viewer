@@ -790,7 +790,8 @@ tp_long_accum_h = 1
 # (msl and t2m charts: MSLP, precipitation of the last hour, snow area, 2 m temperature, 10 m wind; sp for the
 # terrain smoothing). Owner 2026-11-25: also the snow chart every hour, which needs r2 (2 m RH), 850 hPa T and
 # the 925 hPa height, temperature and wind (pl). 56 steps x 13 fields = 728 more calls per run (estimated).
-hourly = { until_h = 84, params = ["msl", "sp", "tp", "2t", "10u", "10v", "sf", "r2"], pl = [["gh", 925], ["t", 925], ["u", 925], ["v", 925], ["t", 850]], charts = ["msl", "snow", "t2m"] }
+# 2026-12-26: hourly to +48 h, 3-hourly after (the API Hub key is shared): 24 steps x 13 fields = 312 of 1,511 fewer fields a run.
+hourly = { until_h = 48, params = ["msl", "sp", "tp", "2t", "10u", "10v", "sf", "r2"], pl = [["gh", 925], ["t", 925], ["u", 925], ["v", 925], ["t", 850]], charts = ["msl", "snow", "t2m"] }
 read_region = { lat_min = 29.5, lat_max = 44.5, lon_min = 117.0, lon_max = 135.0 }
 [[models.override.data.groups]]
 levtype = "sfc"
@@ -830,7 +831,7 @@ assume_complete_after_h = 12              # older runs are complete: no probe re
 max_fetch_age_h = 12                      # no backfill: only runs younger than 12 h are fetched (runs already stored stay)
 resume_extra_h = 12                       # a partly rendered run (partial.json) may still be finished up to 12 h later
 parallel = 2                              # 4 parallel requests got 504 Gateway Time-out (CI); M8 serial requests were fine
-est_bytes_per_field = 900_000             # measured 2026112412 (box cut): 1.16 GB for 1,736 requests (0.67 MB each), + margin; whole fields were 1.56 MB
+est_bytes_per_field = 1_000_000           # measured 2026-12-20..25: 1.46 GB per run of 1,511 fields (0.97 MB each)
 timeout_s = 30                            # 15 s cut 339 of 1088 whole-field requests (31 %, run 2026111312): each a full re-download
 grid = { lat_min = 29.5, lat_max = 44.5, lon_min = 117.0, lon_max = 135.0, step = 0.05 }
 vars = { gh = "GPH", t = "T", u = "U", v = "V", q = "QVAPOR", r = "RH", msl = "MSLP", sp = "PSFC", tp = "RAIN", "2t" = "T2", "10u" = "U10", "10v" = "V10", r2 = "RH2", sf = "SNOW" }   # RH2/SNOW measured 2026-11-23 (measure run 45080956733)
@@ -859,7 +860,7 @@ credit = "Source: KMA API Hub, KIM regional model (KOGL Type 1, Korea Meteorolog
 # KMA API Hub daily limits are 20,000 calls and 5 GB per key (owner, API Hub my page); stop below them.
 [kma_quota]
 max_calls_per_day = 16000
-max_bytes_per_day = 4_500_000_000   # owner 2026-11-23: 4.5 GB (another app uses the same key); 2 KIM runs ~4.2 GB
+max_bytes_per_day = 3_000_000_000   # 2026-12-26: 3.0 GB (was 4.5), the rest is for the other apps on this key; 2 KIM runs ~2.4 GB + ~0.25 GB other jobs (estimated)
 
 # ---------------------------------------------------------------------------------------------
 # Cloudflare R2 storage (S3 API). Credentials come from the environment: R2_ACCOUNT_ID,
@@ -967,7 +968,7 @@ est_bytes = 20_000_000              # ~30 kB per box (estimated from the M8 Kore
 label = "KIML"
 model_label = "KIM local 1km (LDAPS UNIS)"
 credit = "Source: KMA API Hub, KIM local model single-level grids (KOGL Type 1, Korea Meteorological Administration). Modified: point values extracted and plotted."
-run_hours = [0]                     # once a day: ~140 MB per run (estimated) next to KIM's ~4.2 GB of the 4.5 GB a day
+run_hours = [0]                     # once a day: ~80 MB per run (measured) next to KIM's ~2.4 GB of the 3.0 GB a day
 min_age_h = 5
 max_lead_h = 48
 step_h = 3
