@@ -977,11 +977,12 @@ est_bytes = 80_000_000              # ~2.0-2.4 MB per grid (measured M8 2026-12-
 
 [compare.forecast]
 # KMA forecast rainfall as grid numbers (owner's API Hub URLs, 2026-11-28; measured M10 round 2): 초단기 RN1, values in
-# mm (owner 2026-11-28, with the KMA forecast legend 0.0 / 0.2 / ... / 100 mm). 단기 PCP was dropped (owner 2026-12-19):
-# a product listed here is drawn (forecast_grid.PRODUCTS has shrt = { cgi = "nph-dfs_shrt_grd", horizon_h = 24 } and
-# shrt_issue_h = [2, 5, 8, 11, 14, 17, 20, 23] to bring it back).
+# mm (owner 2026-11-28, with the KMA forecast legend 0.0 / 0.2 / ... / 100 mm). Only the products listed are drawn:
+# 단기 PCP was dropped 2026-12-19, 초단기 2026-12-26 (owner). To bring 단기 back, also add shrt = { cgi =
+# "nph-dfs_shrt_grd", horizon_h = 24 } and shrt_issue_h = [2, 5, 8, 11, 14, 17, 20, 23].
+products = []
 url = "https://apihub.kma.go.kr/api/typ01/cgi-bin/url/{cgi}?tmfc={tmfc}&tmef={tmef}&vars={var}"
-vsrt = { cgi = "nph-dfs_vsrt_grd", horizon_h = 6 }     # 초단기: issued every hour (tmfc HH30), to +6 h
+vsrt = { cgi = "nph-dfs_vsrt_grd", horizon_h = 6 }     # issued every hour (tmfc HH30), to +6 h; also used for the 초단기 image legends (dfs.py)
 timeout_s = 90
 retries = 4                                             # the hub answered 504 / 503 on about half the calls (measured)
 time_budget_min = 15

@@ -152,7 +152,7 @@ def run(cfg: dict, st, prev: dict, hours: list[dt.datetime], sizes: dict) -> tup
     out: dict = {}
     lines, new, stopped = [], 0, False
     ext = encode.EXT[cfg["output"]["format"]]
-    active = [p for p in PRODUCTS if p in fcfg]       # owner 2026-12-19: 초단기 only (단기 left out of 강수 비교)
+    active = [p for p in PRODUCTS if p in fcfg["products"]]     # none since 2026-12-26 (owner)
     for product in active:
         out[product] = {}
         for fc in issuances(cfg, product, hours):
@@ -215,7 +215,8 @@ def run(cfg: dict, st, prev: dict, hours: list[dt.datetime], sizes: dict) -> tup
                 if fcs not in out.get(product, {}):
                     for pre in (f"{c['prefix']}fcst/{product}/{fcs}/", f"{c['prefix']}grid/{product}/{fcs}/"):
                         st.delete_prefix(pre, sizes)
-    st.put_bytes(usage_key(day), __import__("json").dumps(usage).encode(), "no-cache")
+    if usage["calls"] != calls0:
+        st.put_bytes(usage_key(day), __import__("json").dumps(usage).encode(), "no-cache")
     lines.append(f"- forecast: {new} new frames, {usage['calls'] - calls0} hub calls, {time.monotonic() - t0:.0f} s "
                  f"(measured)" + ("; stopped at the time / call budget (resumes next run)" if stopped else ""))
     return lines, out

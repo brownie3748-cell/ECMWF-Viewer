@@ -1,5 +1,6 @@
 """강수 비교 (2026-11-28): the radar image's box, forecast-grid parsing / issuances, the models' comparison maps."""
 
+import copy
 import datetime as dt
 import json
 import pathlib
@@ -112,14 +113,28 @@ class ForecastGrid(unittest.TestCase):
 
     def test_issuances_and_urls(self):
         hours = [dt.datetime(2026, 11, 28, 23) - dt.timedelta(hours=i) for i in range(24)][::-1]
-        self.assertNotIn("shrt", CFG["compare"]["forecast"])           # 단기 left out of 강수 비교 (owner 2026-12-19)
+        self.assertEqual(CFG["compare"]["forecast"]["products"], [])   # 단기 (2026-12-19), 초단기 (2026-12-26) left out
         vs = forecast_grid.issuances(CFG, "vsrt", hours)
         self.assertTrue(all(f.minute == 30 for f in vs))
         self.assertEqual(len(forecast_grid.valid_hours(CFG, "vsrt", vs[-1], hours)), 1)
         u = forecast_grid.url(CFG, "vsrt", dt.datetime(2026, 11, 28, 22, 30), dt.datetime(2026, 11, 28, 23))
         self.assertIn("nph-dfs_vsrt_grd?tmfc=202611282230&tmef=2026112823&vars=RN1", u)
 
+    def test_no_products_deletes_old_frames_without_calls(self):
+        hours = [dt.datetime(2026, 11, 28, 23) - dt.timedelta(hours=i) for i in range(3)][::-1]
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(forecast_grid, "fetch", side_effect=AssertionError):
+            st = store_mod.LocalStore(CFG, t)
+            old = ["compare/fcst/vsrt/202611282030/1h_2026112823.webp", "compare/grid/vsrt/202611282030/2026112823.npz"]
+            for k in old:
+                st.put_bytes(k, b"x", "no-cache")
+            prev = {"vsrt": {"202611282030": {"1": ["2026112823"], "3": []}}}
+            _, out = forecast_grid.run(CFG, st, prev, hours, st.list_sizes())
+            self.assertEqual(out, {})
+            self.assertEqual(st.list_sizes(), {})                    # frames and grids gone, no usage file written
+
     def test_run_sums_windows_and_indexes(self):
+        cfg = copy.deepcopy(CFG)
+        cfg["compare"]["forecast"]["products"] = ["vsrt"]
         hours = [dt.datetime(2026, 11, 28, 23) - dt.timedelta(hours=i) for i in range(3)][::-1]
         g = np.full((253, 149), -99.0, np.float32)
         g[100:120, 50:70] = 1.0
@@ -131,7 +146,7 @@ class ForecastGrid(unittest.TestCase):
             old = "compare/fcst/shrt/202611282000/3h_2026112823.webp"      # a 단기 frame from before 2026-12-19
             st.put_bytes(old, b"x", "no-cache")
             sizes = st.list_sizes()
-            lines, out = forecast_grid.run(CFG, st, {"shrt": {"202611282000": {"3": ["2026112823"]}}}, hours, sizes)
+            lines, out = forecast_grid.run(cfg, st, {"shrt": {"202611282000": {"3": ["2026112823"]}}}, hours, sizes)
             self.assertNotIn("shrt", out)
             self.assertIsNone(st.get_bytes(old))                            # 단기 frames deleted
             vs = out["vsrt"]["202611282030"]
