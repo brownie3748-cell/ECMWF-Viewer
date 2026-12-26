@@ -338,7 +338,9 @@ class KimHourly(unittest.TestCase):
     def test_steps(self):
         k = config.for_model(CFG, "kimr")
         h = fetch.hourly_steps(0, k)
-        self.assertEqual(len(fetch.published_steps(0, k)) + len(h), 85)
+        self.assertEqual(len(fetch.published_steps(0, k)) + len(h), 61)          # hourly to +48 h, then 3-hourly (2026-12-26)
+        self.assertEqual(h[-1], 47)
+        self.assertTrue(fetch.is_hourly_only(49, k))       # left in a partial run from before the change
         self.assertEqual(h[:4], [1, 2, 4, 5])
         self.assertTrue(fetch.is_hourly_only(1, k) and not fetch.is_hourly_only(3, k))
         self.assertEqual(fetch.hourly_steps(0, CFG), [])
@@ -346,8 +348,8 @@ class KimHourly(unittest.TestCase):
 
     def test_cost_and_fields(self):
         k = config.for_model(CFG, "kimr")
-        calls, nbytes = kim.run_cost(k, 29, 56)
-        self.assertEqual(calls, 783 + 56 * 13)          # 8 surface + 5 pl fields (hourly snow)
+        calls, nbytes = kim.run_cost(k, 29, 32)
+        self.assertEqual(calls, 783 + 32 * 13)          # 8 surface + 5 pl fields (hourly snow)
         self.assertLess(nbytes, 1.9e9)                 # owner budget about 1.8 GB per run (estimated 1.36 GB)
         src = kim.KimSource(k)
         self.assertEqual(len(src.field_keys(step=1)), 13)
