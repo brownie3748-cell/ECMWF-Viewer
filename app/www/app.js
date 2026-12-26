@@ -22,7 +22,7 @@ const CHIPS = [
   ["plume_seoul", "서울"], ["plume_cheongju", "청주"], ["plume_daejeon", "대전"], ["plume_gangneung", "강릉"], ["plume_daegu", "대구"], ["plume_jeonju", "전주"], ["plume_gwangju", "광주"], ["plume_busan", "부산"], ["plume_jeju", "제주"],
   ["rain_seoul", "서울"], ["rain_cheongju", "청주"], ["rain_daejeon", "대전"], ["rain_gangneung", "강릉"], ["rain_daegu", "대구"], ["rain_jeonju", "전주"], ["rain_gwangju", "광주"], ["rain_busan", "부산"], ["rain_jeju", "제주"],
 ];
-// 강수 비교 (owner 2026-11-28): accumulation window chips of the radar / model / forecast comparison.
+// 강수 비교 (owner 2026-11-28): accumulation window chips of the radar / model comparison.
 const CMP_CHIPS = [["cmp1", "1시간"], ["cmp3", "3시간"]];
 // 편차 tab (anomaly maps a_*): the map chips are split into two tabs, 차트 and 편차.
 const ANOM_CHIPS = [
@@ -448,13 +448,13 @@ async function addForecastModel(m) {
   }
 }
 
-// ------------------------------------------------------------------ 강수 비교 (radar vs models vs 예보)
-// compare/index.json (forecast.yml): the Radar Center's 1 h / 3 h accumulation images and the KMA forecast-grid maps
-// per issuance, for the last hours (KST). Model maps (cmp<window>_<step>) are in each run (manifest r.cmp). Every
+// ------------------------------------------------------------------ 강수 비교 (radar vs models)
+// compare/index.json (forecast.yml): the Radar Center's 1 h / 3 h accumulation images
+// for the last hours (KST). Model maps (cmp<window>_<step>) are in each run (manifest r.cmp). Every
 // source becomes one model of kind "cmp" with runs whose urls are keyed by step; the valid time is kept when the
 // source changes, so 레이더 -> KIM shows the same hour.
-// Button order (owner 2026-12-19): 레이더, IFS, GFS, KIM, 초단기 (단기 left out)
-const CMP_SOURCES = [["radar", "레이더"], ["ifs", "IFS"], ["gfs", "GFS"], ["kimr", "KIM"], ["vsrt", "초단기"]];
+// Button order (owner 2026-12-19): 레이더, IFS, GFS, KIM (단기 left out 2026-12-19, 초단기 2026-12-26)
+const CMP_SOURCES = [["radar", "레이더"], ["ifs", "IFS"], ["gfs", "GFS"], ["kimr", "KIM"]];
 const pad3 = (n) => String(n).padStart(3, "0");
 const nowHm = (tm) => `${+tm.slice(8, 10)}:${tm.slice(10, 12)}`;          // "202611290030" -> "0:30"
 function nowRange(tm, w) {                                                 // KST "23:30~0:30"
@@ -480,7 +480,6 @@ function buildCompareModels(m, idx, now) {
   if (cmpNowOk(idx, now)) hours.add(kstKeyDate(now.slot).getTime());
   state.cmpHours = [...hours].sort((a, b) => a - b);
   const charts = (ws) => ws.map((w) => ({ id: "cmp" + w, title: `${w}시간 누적`, domain: "cmp" }));
-  const ext = idx.ext || "png";
   const out = [];
   const model = (id, label, attribution, runs) => {
     runs = runs.filter((r) => r.steps.length);
@@ -531,20 +530,6 @@ function buildCompareModels(m, idx, now) {
     });
     const label = (CMP_SOURCES.find(([k]) => k === mid) || [])[1] || mod.label;
     model(mid, label, mod.attribution, runs);
-  }
-  // KMA forecast issuances (초단기 at HH:30: the run is the hour before, the label tells the issue time)
-  for (const p of ["vsrt"]) {
-    const runs = Object.entries((idx.forecast || {})[p] || {}).sort().map(([fc, ent]) => {
-      const t0 = kstKeyDate(fc.slice(0, 10));
-      const rr = { run: utcKey(t0) + "f" + p, label: issueLabel(p, fc), urls: {}, wpsh: null,
-                   short: `${+fc.slice(6, 8)}일 ${fc.slice(8, 10)}:${fc.slice(10, 12)}` };
-      for (const [w, efs] of Object.entries(ent)) {
-        const u = (rr.urls["cmp" + w] = {});
-        for (const ef of efs) u[Math.round((kstKeyDate(ef) - t0) / 3600e3)] = state.base + `compare/fcst/${p}/${fc}/${w}h_${ef}.${ext}`;
-      }
-      return finish(rr);
-    });
-    model(p, (CMP_SOURCES.find(([k]) => k === p) || [])[1], idx.forecast_credit, runs);
   }
   return out;
 }
@@ -778,7 +763,7 @@ async function refreshCmpNow() {
   selectModel(state.model, r ? r.run : null, onNewest && cmpNowOk(state.cmpIndex, now) ? kstKeyDate(now.slot) : prevValid);
 }
 
-// 강수 비교 model sources (KIM, IFS, 단기, 초단기; owner 2026-11-29): the hour boxes pick the valid hour, the play bar
+// 강수 비교 model sources (IFS, GFS, KIM; owner 2026-11-29): the hour boxes pick the valid hour, the play bar
 // steps through the runs that have it (old -> new), so an old radar hour is compared with the runs made before it.
 // 기온 비교 (2026-12-06) works the same way with one image per run: every run is a frame (rstep 0).
 // 강수 비교 models and the 그래프 meteograms (owner 2026-12-06): the play bar moves through the runs
@@ -926,17 +911,14 @@ function selectMain(tab) {
   const want = v ? v.model : localStorage.getItem("model_" + tab);
   const def = mods.find((x) => x.id === state.m.default_model) || mods[0];
   const id = mods.some((x) => x.id === want) ? want : def.id;
-  // 강수 비교 -> 차트 (owner 2026-12-07): open the model and run picked there, at the same valid time; 초단기 opens the
-  // 초단기 images on 강수량 when the 차트 tab had no 초단기 element yet
+  // 강수 비교 -> 차트 (owner 2026-12-07): open the model and run picked there, at the same valid time
   const from = state.views.cmp && state.views.cmp.model;
   if (tab === "map" && leaving === "cmp" && from && from.startsWith("cmp_") && from !== "cmp_radar" && state.views.cmp.run) {
-    const src = from.slice(4), fc = src === "vsrt";
-    const target = state.m.models.find((x) => (fc ? x.kind === "dfs" : x.id === src) && x.runs.length);
+    const src = from.slice(4);
+    const target = state.m.models.find((x) => x.id === src && x.runs.length);
     if (target) {
-      if (v && chartIn(target, v.chart)) state.chart = v.chart;
-      else if (fc && chartIn(target, "dfs_pcp")) state.chart = "dfs_pcp";
-      else if (v) state.chart = v.chart;
-      selectModel(target.id, fc ? target.runs[0].run : state.views.cmp.run, state.views.cmp.valid);
+      if (v) state.chart = v.chart;
+      selectModel(target.id, state.views.cmp.run, state.views.cmp.valid);
       return;
     }
   }
