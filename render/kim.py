@@ -181,8 +181,9 @@ class KimSource:
         for attempt in range(ATTEMPTS):
             t0 = time.monotonic()
             try:
-                # no own-budget check per request: a run passed check_budget before it started, and stopping
-                # it near the end throws away everything downloaded (2026-11-17 00Z). The hub's 403 still stops it.
+                # own daily limit, checked before every request (the key is shared with other apps): retries can take
+                # a run past its estimate. The steps rendered so far are kept (partial.json) and the run resumes later.
+                self.check_budget(1, self.k["est_bytes_per_field"])
                 r = requests.get(url + "&authKey=" + self.key, timeout=self.k.get("timeout_s", TIMEOUT))
                 self._charge(1, len(r.content))
                 self._log(time.monotonic() - t0, r.status_code)

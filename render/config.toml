@@ -859,7 +859,7 @@ credit = "Source: KMA API Hub, KIM regional model (KOGL Type 1, Korea Meteorolog
 
 # KMA API Hub daily limits are 20,000 calls and 5 GB per key (owner, API Hub my page); stop below them.
 [kma_quota]
-max_calls_per_day = 16000
+max_calls_per_day = 7000            # 2026-12-26: was 16000; about 4,700 expected (estimated: 2 KIM runs ~2,700, other jobs ~2,000)
 max_bytes_per_day = 3_000_000_000   # 2026-12-26: 3.0 GB (was 4.5), the rest is for the other apps on this key; 2 KIM runs ~2.4 GB + ~0.25 GB other jobs (estimated)
 
 # ---------------------------------------------------------------------------------------------
