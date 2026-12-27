@@ -132,6 +132,16 @@ class ForecastGrid(unittest.TestCase):
             self.assertEqual(out, {})
             self.assertEqual(st.list_sizes(), {})                    # frames and grids gone, no usage file written
 
+    def test_run_deletes_the_former_forecast_images(self):
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(compare, "fetch_radar", return_value=None):
+            st = store_mod.LocalStore(CFG, t)
+            for k in ("dfs/index.json", "dfs/vsrt/202611282000/b_036.bin", "ifs/2026112800/meta.json"):
+                st.put_bytes(k, b"x", "no-cache")
+            st.save_inventory(st.list_sizes())
+            compare.run(CFG, st, dt.datetime(2026, 11, 28, 23, 40))
+            self.assertEqual(st.list_sizes("dfs/"), {})
+            self.assertIn("ifs/2026112800/meta.json", st.list_sizes("ifs/"))
+
     def test_run_sums_windows_and_indexes(self):
         cfg = copy.deepcopy(CFG)
         cfg["compare"]["forecast"]["products"] = ["vsrt"]
