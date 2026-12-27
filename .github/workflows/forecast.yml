@@ -1,17 +1,11 @@
 name: forecast
 
-# KMA 초단기예보 images for the 차트 tab's 초단기 chip under dfs/ (owner 2026-12-19), then the 강수 비교 frames (Radar
-# Center accumulation images + KMA forecast grids) under compare/.
+# 강수 비교 frames (Radar Center accumulation images) under compare/.
 # Own schedule and concurrency group: a two-hour KIM run in publish.yml never holds it back. Main only.
 on:
   schedule:
-    - cron: "19,49 * * * *"       # every 30 min (best effort): 초단기 from HH:15
+    - cron: "19,49 * * * *"       # every 30 min (best effort)
   workflow_dispatch:
-    inputs:
-      force:
-        description: "Fetch the newest issuance even if already published"
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -42,20 +36,10 @@ jobs:
           key: cartopy-naturalearth-v2
       - name: Install
         run: pip install -r requirements.lock
-      - name: 초단기 images, upload to R2, prune, dfs/index.json
-        env:
-          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
-          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
-          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
-          R2_BUCKET: ${{ secrets.R2_BUCKET }}
-          KMA_APIHUB_KEY: ${{ secrets.KMA_APIHUB_KEY }}
-        run: python -m render dfs --store r2 ${{ inputs.force && '--force' || '' }}
       - name: 강수 비교 (radar accumulation + forecast grids), compare/index.json
-        if: always()
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
-          KMA_APIHUB_KEY: ${{ secrets.KMA_APIHUB_KEY }}
         run: python -m render compare --store r2

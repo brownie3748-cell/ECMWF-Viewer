@@ -240,6 +240,8 @@ def run(cfg: dict, st, now: dt.datetime | None = None) -> list[str]:
     hours = wanted_hours(cfg, now)
     keep = {f"{h:%Y%m%d%H}" for h in hours}
     inv = st.inventory_bytes()                   # list only compare/ (Class A budget); the rest from the inventory
+    if (inv or {}).get("dfs"):                   # images of the former 초단기 job (removed 2026-12-27, owner)
+        st.delete_prefix("dfs/", st.list_sizes("dfs/"))
     top = c["prefix"].rstrip("/")
     sizes = st.list_sizes(c["prefix"]) if inv else st.list_sizes()
     used = sum(sizes.values()) + (sum(v for k, v in inv.items() if k != top) if inv else 0)
