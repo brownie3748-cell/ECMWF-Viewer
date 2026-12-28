@@ -124,8 +124,8 @@ function runLabel(s) {
   return `${fmtKst(d)} 발표 (${String(d.getUTCHours()).padStart(2, "0")}UTC 런)`;
 }
 
-// Model buttons in this order (owner 2026-12-19); models not listed follow in manifest order.
-const MODEL_ORDER = ["aifs", "ifs", "gfs", "gdps", "kimr"];
+// Model buttons in this order (owner 2026-12-29: AIFS, IFS, GDPS, GFS, KIM); models not listed follow in manifest order.
+const MODEL_ORDER = ["aifs", "ifs", "gdps", "gfs", "kimr"];
 
 // ------------------------------------------------------------------ manifest helpers
 const M = () => state.m.models.find((x) => x.id === state.model) || state.m.models[0];
@@ -387,8 +387,8 @@ function kstKeyDate(s) {                  // "YYYYMMDDHH" (KST) -> Date
 // for the last hours (KST). Model maps (cmp<window>_<step>) are in each run (manifest r.cmp). Every
 // source becomes one model of kind "cmp" with runs whose urls are keyed by step; the valid time is kept when the
 // source changes, so 레이더 -> KIM shows the same hour.
-// Button order (owner 2026-12-19): 레이더, IFS, GFS, GDPS, KIM (단기 left out 2026-12-19, 초단기 2026-12-26)
-const CMP_SOURCES = [["radar", "레이더"], ["ifs", "IFS"], ["gfs", "GFS"], ["gdps", "GDPS"], ["kimr", "KIM"]];
+// Button order (owner 2026-12-29): 레이더, IFS, GDPS, GFS, KIM (단기 left out 2026-12-19, 초단기 2026-12-26)
+const CMP_SOURCES = [["radar", "레이더"], ["ifs", "IFS"], ["gdps", "GDPS"], ["gfs", "GFS"], ["kimr", "KIM"]];
 const pad3 = (n) => String(n).padStart(3, "0");
 const nowHm = (tm) => `${+tm.slice(8, 10)}:${tm.slice(10, 12)}`;          // "202611290030" -> "0:30"
 function nowRange(tm, w) {                                                 // KST "23:30~0:30"
@@ -912,6 +912,7 @@ function buildModels() {
 // 그래프 tab (owner 2026-12-07): one row per element, 기온 / 강수, then a button per model (short names)
 const GRAPH_SHORT = { aifsens: "AIFS", ifsens: "IFS", gefs: "GFS" };   // "IFS": six models fit one row
 const graphShort = (mod) => GRAPH_SHORT[mod.id] || mod.label;
+const GRAPH_ORDER = ["aifsens", "ifsens", "g_gdps", "gefs", "g_kimg", "g_kiml"];
 function ensRow(g, label) {
   const box = document.createElement("div");
   box.className = "model-split";
@@ -919,7 +920,8 @@ function ensRow(g, label) {
   name.className = "ms-name";
   name.textContent = label;
   box.appendChild(name);
-  state.m.models.filter(isEns).forEach((mod) => {
+  const at = (mod) => GRAPH_ORDER.indexOf(mod.id);
+  state.m.models.filter(isEns).sort((a, b) => at(a) - at(b)).forEach((mod) => {
     const b = document.createElement("button");
     b.className = "model seg";
     b.textContent = graphShort(mod);
@@ -1673,8 +1675,8 @@ function sndProfile(sc, g, i, j) {
 
 // ---- the data of the window: model profiles, and the radiosonde observations (sonde/, KMA 고층관측)
 const SND_MODELS = [
-  { id: "ifs", name: "IFS", t: "#d32f2f", td: "#2e7d32", dash: "" },
   { id: "aifs", name: "AIFS", t: "#7b1fa2", td: "#1565c0", dash: "7 4" },
+  { id: "ifs", name: "IFS", t: "#d32f2f", td: "#2e7d32", dash: "" },
   { id: "gfs", name: "GFS", t: "#e65100", td: "#00838f", dash: "2 3" },
 ];
 const SND_OBS = { id: "obs", name: "관측", t: "#111111", td: "#6b7280", dash: "" };
@@ -2355,7 +2357,7 @@ function enableZoom(viewer, layer, onTap) {
 // verify/index.json (render/verify.py, ~4 times a day): 3-hourly series (x 10) of the ASOS observations and of each model's
 // forecast 1 / 2 / 3 days ahead at the graph cities. The scores are worked out here. AIFS has 6-hourly steps only, so every
 // model is scored at 03 / 09 / 15 / 21 KST, and at the times that all of them have.
-const VF_MODELS = [["ifs", "IFS", ""], ["aifs", "AIFS", "7 4"], ["gfs", "GFS", "2 3"], ["gdps", "GDPS", "13 4"], ["kimr", "KIM", "9 3 2 3"]];
+const VF_MODELS = [["aifs", "AIFS", "7 4"], ["ifs", "IFS", ""], ["gdps", "GDPS", "13 4"], ["gfs", "GFS", "2 3"], ["kimr", "KIM", "9 3 2 3"]];
 const VF_VARS = [["t", "기온", "℃", "높게", "낮게"], ["h", "습도", "%p", "높게", "낮게"], ["p", "해면기압", "hPa", "높게", "낮게"], ["r", "강수", "mm", "많게", "적게"]];
 const VF_LEADS = [["1", "1일 전 예보"], ["2", "2일 전 예보"], ["3", "3일 전 예보"]];
 const VF_CITIES = CHIPS.filter(([id]) => id.startsWith("plume_")).map(([id, name]) => [id.slice(6), name]);
