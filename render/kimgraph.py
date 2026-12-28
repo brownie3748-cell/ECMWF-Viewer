@@ -26,6 +26,7 @@ import os
 import pathlib
 import re
 import tempfile
+import threading
 import time
 
 import numpy as np
@@ -51,19 +52,30 @@ class Hub:
         self.c = cfg["kimgraph"]
         self.key = os.environ.get("KMA_APIHUB_KEY", "")
         self.usage = usage
-        self.s = requests.Session()
+        self._lock = threading.Lock()
+        self._local = threading.local()
+
+    def _session(self) -> requests.Session:
+        s = getattr(self._local, "session", None)
+        if s is None:
+            s = self._local.session = requests.Session()
+        return s
 
     def get(self, url: str, params: dict) -> bytes:
         last = None
+        s = self._session()
         for i in range(self.c["retries"]):
             try:
-                r = self.s.get(url, params=dict(params, authKey=self.key), timeout=self.c["timeout_s"])
-                self.usage["calls"] += 1
-                self.usage["bytes"] += len(r.content)
+                r = s.get(url, params=dict(params, authKey=self.key), timeout=self.c["timeout_s"])
+                with self._lock:
+                    self.usage["calls"] += 1
+                    self.usage["bytes"] += len(r.content)
                 if r.status_code == 200:
                     return r.content
                 last = f"HTTP {r.status_code}"
             except Exception as e:  # noqa: BLE001
+                with self._lock:
+                    self.usage["calls"] += 1
                 last = type(e).__name__
             time.sleep(3 * (i + 1))
         raise RuntimeError(f"{url.rsplit('/', 1)[-1]}: {last}")
@@ -164,7 +176,9 @@ def lcc_xy(lat: float, lon: float, x0: float, y0: float, grid_km: float) -> tupl
 def parse_kiml(raw: bytes) -> dict:
     item = json.loads(raw)["response"]["body"]["items"]["item"][0]
     nx, ny = int(item["xdim"]), int(item["ydim"])
-    v = np.array([float(x) for x in item["value"].split(",")[: nx * ny]], dtype=np.float64)
+    v = np.fromstring(item["value"], dtype=np.float64, sep=",", count=nx * ny)
+    if v.size != nx * ny:
+        raise ValueError(f"kiml grid {v.size} != {nx * ny}")
     v[v <= -90] = np.nan
     return {"a": v.reshape(ny, nx), "x0": float(item["x0"]), "y0": float(item["y0"]),
             "grid": float(item.get("gridKm", 1.0))}
@@ -218,6 +232,7 @@ def run(cfg: dict, st, now: dt.datetime | None = None) -> list[str]:
     usage = st.get_json(usage_key(day)) or {}
     if usage.get("day") != day:
         usage = {"day": day, "calls": 0, "bytes": 0}
+    saved_calls = usage["calls"]
     other = st.get_json(f"_ops/kma-{day}.json") or {}
     other_dfs = st.get_json(f"_ops/kmadfs-{day}.json") or {}
     used_other = sum(x.get("bytes", 0) for x in (other, other_dfs) if x.get("day") == day)
@@ -227,7 +242,7 @@ def run(cfg: dict, st, now: dt.datetime | None = None) -> list[str]:
     idx = st.get_json(c["prefix"] + "index.json") or {}
     models = {m["id"]: m for m in idx.get("models", [])}
     clim = st.get_json(cfg["clim"]["key"]) or {}
-    lines = []
+    lines, changed = [], False
     for mid in ("kimg", "kiml"):
         mc = c[mid]
         have = models.setdefault(mid, {"id": mid, "label": mc["label"], "runs": []})
@@ -257,7 +272,10 @@ def run(cfg: dict, st, now: dt.datetime | None = None) -> list[str]:
                     series = kiml_series(cfg, hub, rt, points)
             except Exception as e:  # noqa: BLE001        # e.g. not published yet: the next hour tries again
                 lines.append(f"- {mid} {rs}: {str(e)[:160]}")
-                st.put_bytes(usage_key(day), json.dumps(usage).encode(), "no-cache")
+                if usage["calls"] != saved_calls:
+                    st.check_budget(1)
+                    st.put_bytes(usage_key(day), json.dumps(usage).encode(), "no-cache")
+                    saved_calls = usage["calls"]
                 continue
             with tempfile.TemporaryDirectory() as t:
                 res = ens.render_det(cfg, rt, series, mc["model_label"], mc["credit"], clim, pathlib.Path(t))
@@ -269,17 +287,25 @@ def run(cfg: dict, st, now: dt.datetime | None = None) -> list[str]:
             cj = series.get("cheongju", {})
             have["runs"].append({"run": rs, "ext": res["ext"], "charts": res["charts"], "geom": res["geom"],
                                  "end_step": max((s for row in series.values() for s in row), default=0)})
+            changed = True
             lines.append(f"- {mid} {rs}: {len(res['charts'])} graphs, {usage['calls'] - c0} calls, "
                          f"{(usage['bytes'] - b0) / 1e6:.1f} MB from the hub, {time.monotonic() - t0:.0f} s (measured); "
                          f"Cheongju t2m +0..: {[cj.get(s, {}).get('t2m') for s in sorted(cj)[:4]]}")
             break
         have["runs"].sort(key=lambda r: r["run"])
-        for r in have["runs"][:-c["keep_runs"]]:
-            st.delete_keys([f"{c['prefix']}{mid}/{r['run']}/{cid}.{r['ext']}" for cid in r["charts"]], {})
-        have["runs"] = have["runs"][-c["keep_runs"]:]
-    st.put_bytes(usage_key(day), json.dumps(usage).encode(), "no-cache")
-    doc = {"schema": 1, "generated_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-           "models": [models[m] for m in ("kimg", "kiml") if m in models]}
-    st.put_bytes(c["prefix"] + "index.json", json.dumps(doc, separators=(",", ":")).encode(), "no-cache, max-age=0")
+        old_runs = have["runs"][:-c["keep_runs"]]
+        if old_runs:
+            for r in old_runs:
+                st.delete_keys([f"{c['prefix']}{mid}/{r['run']}/{cid}.{r['ext']}" for cid in r["charts"]], {})
+            have["runs"] = have["runs"][-c["keep_runs"]:]
+            changed = True
+    if usage["calls"] != saved_calls:
+        st.check_budget(1)
+        st.put_bytes(usage_key(day), json.dumps(usage).encode(), "no-cache")
+    if changed or not idx:
+        st.check_budget(1)
+        doc = {"schema": 1, "generated_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+               "models": [models[m] for m in ("kimg", "kiml") if m in models]}
+        st.put_bytes(c["prefix"] + "index.json", json.dumps(doc, separators=(",", ":")).encode(), "no-cache, max-age=0")
     lines.append(f"- KMA API Hub today (this job): {usage['calls']} calls, {usage['bytes'] / 1e6:.1f} MB")
     return lines

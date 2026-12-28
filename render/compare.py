@@ -39,13 +39,20 @@ def kst_now() -> dt.datetime:
     return dt.datetime.now(KST).replace(tzinfo=None, second=0, microsecond=0)
 
 
+_RADAR_BOX: dict = {}
+
+
 def radar_box(cfg: dict) -> dict:
     """The KIM Korea map's rectangle in the radar image's projection: extent (x0, x1, y0, y1 in m), the upper-left
     corner's lon / lat and the image size in pixels (the map area of a chart)."""
+    c = cfg["compare"]
+    dom = cfg["domains"][c["domain"]]
+    cache_key = (c["domain"], json.dumps(dom, sort_keys=True))
+    if cache_key in _RADAR_BOX:
+        return _RADAR_BOX[cache_key]
     import cartopy.crs as ccrs
     from pyproj import CRS, Transformer
-    c = cfg["compare"]
-    geom = plot.domain_geometry(cfg["domains"][c["domain"]])
+    geom = plot.domain_geometry(dom)
     x0, x1, y0, y1 = geom["extent"]
     ours = CRS.from_user_input(geom["crs"].proj4_init)
     rp = CRS.from_proj4(RADAR_PROJ)
@@ -55,11 +62,15 @@ def radar_box(cfg: dict) -> dict:
           float(np.mean([ys[0], ys[2]])), float(np.mean([ys[1], ys[3]]))]
     to_ll = Transformer.from_crs(rp, "EPSG:4326", always_xy=True)
     lu, rl = to_ll.transform(ex[0], ex[3]), to_ll.transform(ex[1], ex[2])
-    w = int(cfg["domains"][c["domain"]]["map_width_px"])
+    w = int(dom["map_width_px"])
     h = int(round(w * (y1 - y0) / (x1 - x0)))
     crs = ccrs.LambertConformal(central_longitude=126.0, central_latitude=38.0, standard_parallels=(30.0, 60.0),
                                 globe=ccrs.Globe(datum="WGS84", ellipse="WGS84"))
-    return {"extent": ex, "lu": lu, "rl": rl, "w": w, "h": h, "crs": crs}
+    if len(_RADAR_BOX) >= 8:
+        _RADAR_BOX.clear()
+    _RADAR_BOX[cache_key] = {"extent": ex, "lu": lu, "rl": rl, "w": w, "h": h, "crs": crs}
+    return _RADAR_BOX[cache_key]
+
 
 
 def radar_url(cfg: dict, valid_kst: dt.datetime, window_h: int) -> str:
@@ -214,8 +225,12 @@ def run_now(cfg: dict, st, now: dt.datetime | None = None) -> list[str]:
     for w in series:
         for tm in [x for x in series[w] if x < cut]:
             old.append(c["prefix"] + series[w].pop(tm))
-    wk = str(c["windows"][0])
-    newest = max(series[wk])
+    common = set.intersection(*(set(s) for s in series.values())) if all(series.values()) else set()
+    newest = max(common) if common else max((tm for s in series.values() for tm in s), default="")
+    if not newest:
+        if old:
+            st.delete_keys(old, {})
+        return [f"- radar 최신: no frames in window ({time.monotonic() - t0:.0f} s)"]
     frames = {w: s[newest] for w, s in series.items() if newest in s}
     t = dt.datetime.strptime(newest, "%Y%m%d%H%M")
     doc = {"schema": 2, "generated_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),

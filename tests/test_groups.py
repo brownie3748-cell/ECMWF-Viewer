@@ -80,6 +80,36 @@ class Counters(unittest.TestCase):
             self.assertEqual(st.get_json(f"_ops/kim-{m}.json")["class_a"], 6)   # + the counter write itself
             self.assertEqual(st.get_json(f"_ops/{m}.json")["class_a"], 100)  # the publish job's file untouched
 
+    def test_sonde_uses_separate_counter_from_tcomp(self):
+        from render.__main__ import COUNTERS
+        self.assertEqual(COUNTERS["sonde"], "sonde-")
+        self.assertNotEqual(COUNTERS["sonde"], COUNTERS["tcomp"])
+
+    def test_manifest_retries_on_concurrent_etag_conflict(self):
+        with tempfile.TemporaryDirectory() as t:
+            st = store_mod.LocalStore(CFG, pathlib.Path(t))
+            site.write_manifest(CFG, st, {"aifs": {"2026112518": entry("2026112518")},
+                                          "kimr": {"2026112512": entry("2026112512")}})
+            real_put = st._put_if_match
+            injected = []
+
+            def racing_put(key, data, cc, etag):
+                if not injected:
+                    injected.append(True)
+                    # Simulate kim.yml updating index.json after publish.yml read it
+                    kim_runs = site.runs_from_manifest(st.get_json("index.json"))
+                    kim_runs["kimr"]["2026112600"] = entry("2026112600")
+                    site.write_manifest(CFG, st, kim_runs)
+                return real_put(key, data, cc, etag)
+
+            st._put_if_match = racing_put
+            ec_runs = site.runs_from_manifest(st.get_json("index.json"))
+            ec_runs["aifs"]["2026112600"] = entry("2026112600")
+            write_manifest(CFG, st, ec_runs, group_models(CFG, "ecmwf"))
+            got = site.runs_from_manifest(st.get_json("index.json"))
+            self.assertEqual(sorted(got["kimr"]), ["2026112512", "2026112600"])
+            self.assertEqual(sorted(got["aifs"]), ["2026112518", "2026112600"])
+
 
 if __name__ == "__main__":
     unittest.main()

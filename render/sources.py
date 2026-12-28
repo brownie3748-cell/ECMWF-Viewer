@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import pathlib
+import time
 
+import eccodes
 import requests
 from ecmwf.opendata.client import SPLIT_RESOLUTIONS
 from ecmwf.opendata.urls import URLS
@@ -13,7 +16,25 @@ from . import fetch
 
 log = logging.getLogger(__name__)
 SAS_URL = "https://planetarycomputer.microsoft.com/api/sas/v1/token/ai4edataeuwest/ecmwf"
+SAS_TTL_S = 2400            # Planetary Computer SAS tokens last ~1 h; refresh well before expiry
 TIMEOUT = 20
+
+
+def _extract_accum_messages(path: str, wanted: set[str]) -> bytes:
+    """Raw GRIB2 message bytes of the accumulated surface fields (tp, sf) in `path`."""
+    chunks = []
+    with open(path, "rb") as fh:
+        while True:
+            h = eccodes.codes_grib_new_from_file(fh)
+            if h is None:
+                break
+            try:
+                if eccodes.codes_get(h, "typeOfLevel") != "isobaricInhPa" \
+                        and eccodes.codes_get(h, "shortName") in wanted:
+                    chunks.append(eccodes.codes_get_message(h))
+            finally:
+                eccodes.codes_release(h)
+    return b"".join(chunks)
 
 
 class Sources:
@@ -24,13 +45,15 @@ class Sources:
         self.order = order or cfg["data"]["source_order"]
         self._clients: dict = {}
         self._sas: dict = {}
+        self._tp: dict = {}                 # (run, step) -> raw GRIB2 bytes for accum_params
 
     # ---------------------------------------------------------------- urls
     def _sas_token(self, source: str) -> str:
         if source != "azure":
             return ""
-        if "t" not in self._sas:
-            self._sas["t"] = requests.get(SAS_URL, timeout=TIMEOUT).json()["token"]
+        now = time.monotonic()
+        if "t" not in self._sas or now >= self._sas.get("exp", 0):
+            self._sas = {"t": requests.get(SAS_URL, timeout=TIMEOUT).json()["token"], "exp": now + SAS_TTL_S}
         return self._sas["t"]
 
     def index_url(self, source: str, run: dt.datetime, step: int) -> str:
@@ -70,11 +93,26 @@ class Sources:
         return self._clients[source]
 
     def fetch_step(self, run: dt.datetime, step: int, outdir, tp_only: bool = False) -> dict:
+        if tp_only and (run, step) in self._tp:
+            t0 = time.monotonic()
+            out = pathlib.Path(outdir)
+            out.mkdir(parents=True, exist_ok=True)
+            target = out / f"{run:%Y%m%d%H}_{step:03d}_tp.grib2"
+            blob = self._tp[(run, step)]
+            target.write_bytes(blob)
+            return {"path": str(target), "bytes": len(blob), "seconds": time.monotonic() - t0, "source": "cache"}
+        wanted = set(self.cfg["data"].get("accum_params", ["tp"]))
         last = None
         for src in self.order:
             try:
                 r = fetch.fetch_step(self._client(src), run, step, outdir, self.cfg, tp_only=tp_only)
                 r["source"] = src
+                if not tp_only and wanted:
+                    blob = _extract_accum_messages(r["path"], wanted)
+                    if blob:
+                        self._tp[(run, step)] = blob
+                        for k in [k for k in self._tp if k[0] != run or k[1] < step - 12]:
+                            self._tp.pop(k, None)
                 return r
             except Exception as e:  # noqa: BLE001
                 last = e

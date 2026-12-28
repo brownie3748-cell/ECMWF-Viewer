@@ -48,7 +48,7 @@ def process_order(cfg) -> list[str]:
 
 GROUPS = ("all", "ecmwf", "kim")
 # Each group's request counter in _ops/ (store.month): the jobs never write the same counter file.
-COUNTERS = {"all": "", "ecmwf": "", "kim": "kim-", "dfs": "dfs-", "clim": "clim-", "radar": "radar-", "tcomp": "tcomp-", "kimgraph": "tcomp-", "sonde": "tcomp-"}
+COUNTERS = {"all": "", "ecmwf": "", "kim": "kim-", "dfs": "dfs-", "clim": "clim-", "radar": "radar-", "tcomp": "tcomp-", "kimgraph": "tcomp-", "sonde": "sonde-"}
 
 
 def group_models(cfg, group: str) -> list[str]:
@@ -83,10 +83,14 @@ def write_manifest(cfg, st, runs, mine) -> None:
     if set(mine) >= set(config.model_ids(cfg)):
         site.write_manifest(cfg, st, runs)
         return
-    fresh = site.runs_from_manifest(st.get_json("index.json"))
-    merged = {m: (runs.get(m, {}) if m in mine else fresh.get(m, runs.get(m, {})))
-              for m in set(runs) | set(fresh)}
-    site.write_manifest(cfg, st, merged)
+
+    def build(old):
+        fresh = site.runs_from_manifest(old)
+        merged = {m: (runs.get(m, {}) if m in mine else fresh.get(m, runs.get(m, {})))
+                  for m in set(runs) | set(fresh)}
+        return site.manifest(cfg, merged)
+
+    st.update_json("index.json", build, cfg["storage"]["manifest_cache_control"])
 
 
 def _poll_plan(cfg, store_runs, complete_by_model, rv, models=None, dropped=True):
@@ -146,7 +150,7 @@ class LiveRun:
     `runs` is the job's {model: {run: entry}} (updated in place); the caller replaces the partial entry with the
     one from meta.json when the run is finished, as before."""
 
-    def __init__(self, cfg, mcfg, st, mid, run, rv, sizes, runs, mine, usage=None, deadline=None):
+    def __init__(self, cfg, mcfg, st, mid, run, rv, sizes, runs, mine, usage=None, deadline=None, part=None):
         import concurrent.futures as cf
         import threading
 
@@ -154,7 +158,7 @@ class LiveRun:
         self.rs = f"{run:%Y%m%d%H}"
         self.prefix, self.key = f"{mid}/{self.rs}/", f"{mid}/{self.rs}/{PARTIAL}"
         self.sizes, self.runs, self.mine, self.usage, self.deadline = sizes, runs, mine, usage, deadline
-        part = st.get_json(self.key) or {}
+        part = (st.get_json(self.key) if part is None else part) or {}
         self.part = part if part.get("rv") == rv else {"rv": rv, "done": {}}
         self.done = dict(self.part["done"])             # resumed steps, then every step whose upload finished
         self.total = sum(sizes.values())
@@ -404,6 +408,13 @@ def _alarm_due(cycle: dt.datetime, now: dt.datetime, after_h: float) -> bool:
     return dt.timedelta(hours=after_h) < now - cycle <= dt.timedelta(hours=after_h + 2)
 
 
+def _remaining_kim_cost(mcfg: dict, cycle: dt.datetime, part: dict, rv: int) -> tuple[int, int]:
+    done_s = {int(s) for s in (part.get("done") or {})} if part.get("rv") == rv else set()
+    rem_main = [s for s in fetch.published_steps(cycle.hour, mcfg) if s not in done_s]
+    rem_hourly = [s for s in fetch.hourly_steps(cycle.hour, mcfg) if s not in done_s]
+    return kim.run_cost(mcfg, len(rem_main), len(rem_hourly))
+
+
 def cmd_poll(args, cfg):
     work = pathlib.Path(args.work)
     stage = work / "stage"
@@ -511,13 +522,15 @@ def cmd_poll(args, cfg):
         store_mod.clear_dir(stage)
         live = None
         try:
+            is_map = mcfg["data"].get("source") != "ens"
+            part = (st.get_json(f"{mid}/{rs}/{PARTIAL}") or {}) if is_map else {}
             if kim.is_kma(mcfg):               # do not start a KIM run the daily API budget cannot finish
-                src.check_budget(*kim.run_cost(mcfg, len(fetch.published_steps(c.hour, mcfg)),
-                                                len(fetch.hourly_steps(c.hour, mcfg))))
-            if mcfg["data"].get("source") != "ens":      # map models: published step by step (ENS: one graph)
+                src.check_budget(*_remaining_kim_cost(mcfg, c, part, rv[mid]))
+            if is_map:                         # map models: published step by step (ENS: one graph)
                 live = LiveRun(cfg, mcfg, st, mid, c, rv[mid], sizes, runs, mine,
                                usage=kma_usage if kim.is_kma(mcfg) else None,
-                               deadline=t_start + args.hard_stop_min * 60 if kim.is_kma(mcfg) else None)
+                               deadline=t_start + args.hard_stop_min * 60 if kim.is_kma(mcfg) else None,
+                               part=part)
             _anom_clim(st, cfg, mcfg, c, work)
             meta = pipeline.render_run(mcfg, src, c, stage, work, cfg_path=args.config,
                                        resume=live.resume() if live else None)

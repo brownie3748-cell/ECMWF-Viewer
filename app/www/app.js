@@ -177,7 +177,7 @@ function url(runId, chartId, step) {
 // A bundle starts with "WVB1", a uint32 LE header length n and n bytes of JSON {chart: [offset, length]} (offsets
 // from the end of the header). The header of each bundle is read once; each image becomes a blob URL, and only the
 // newest BND_KEEP of those are kept (about 100 KB each).
-const BND_KEEP = 400;
+const BND_KEEP = 400, BND_HEAD_KEEP = 120;
 const bndHead = new Map(), bndBlob = new Map();
 async function bndRange(bu, a, b, fresh) {
   const res = await fetch(bu, { headers: { Range: `bytes=${a}-${b}` }, cache: fresh ? "reload" : "default" });
@@ -186,18 +186,20 @@ async function bndRange(bu, a, b, fresh) {
   return res.status === 206 ? buf : buf.slice(a, b + 1);     // a server that ignores Range sends the whole file
 }
 function bndHeader(bu, fresh) {
-  if (!bndHead.has(bu)) {
-    const p = (async () => {
-      let b = await bndRange(bu, 0, 4095, fresh);
-      if (String.fromCharCode(...b.slice(0, 4)) !== "WVB1") throw new Error("bad bundle");
-      const n = new DataView(b.buffer, b.byteOffset).getUint32(4, true);
-      if (b.length < 8 + n) b = await bndRange(bu, 0, 7 + n, fresh);
-      return { base: 8 + n, idx: JSON.parse(new TextDecoder().decode(b.slice(8, 8 + n))) };
-    })();
-    bndHead.set(bu, p);
-    p.catch(() => bndHead.delete(bu));
-  }
-  return bndHead.get(bu);
+  let p = bndHead.get(bu);
+  if (p) { bndHead.delete(bu); bndHead.set(bu, p); return p; }
+  p = (async () => {
+    let b = await bndRange(bu, 0, 4095, fresh);
+    if (b.length < 8 || String.fromCharCode(...b.slice(0, 4)) !== "WVB1") throw new Error("bad bundle");
+    const n = new DataView(b.buffer, b.byteOffset).getUint32(4, true);
+    if (b.length < 8 + n) b = await bndRange(bu, 0, 7 + n, fresh);
+    if (b.length < 8 + n) throw new Error("truncated bundle header");
+    return { base: 8 + n, idx: JSON.parse(new TextDecoder().decode(b.slice(8, 8 + n))) };
+  })();
+  bndHead.set(bu, p);
+  p.catch(() => bndHead.delete(bu));
+  while (bndHead.size > BND_HEAD_KEEP) bndHead.delete(bndHead.keys().next().value);
+  return p;
 }
 // One part of a bundle. The 0.1 deg pass replaces a run's bundles under the same names, so an index read before that points
 // at the wrong bytes: a part that is not what it should be (`good`) is read once more with a fresh index.
@@ -211,8 +213,9 @@ async function bndPart(bu, key, good) {
   }
   throw new Error("no part " + key);
 }
-const isPng = (b) => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47;
-const isWebp = (b) => String.fromCharCode(...b.slice(0, 4)) === "RIFF"               // its own length must fit too
+const isPng = (b) => b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47;
+const isWebp = (b) => b.length >= 12 && String.fromCharCode(...b.slice(0, 4)) === "RIFF"               // its own length must fit too
+  && String.fromCharCode(...b.slice(8, 12)) === "WEBP"
   && Math.abs(new DataView(b.buffer, b.byteOffset).getUint32(4, true) + 8 - b.length) <= 1;
 function bndSrc(u) {
   let p = bndBlob.get(u);
@@ -223,10 +226,11 @@ function bndSrc(u) {
     return URL.createObjectURL(new Blob([b], { type: isPng(b) ? "image/png" : "image/webp" }));
   })();
   bndBlob.set(u, p);
-  p.catch(() => bndBlob.delete(u));
+  p.catch(() => { bndBlob.delete(u); loaded.delete(u); });
   while (bndBlob.size > BND_KEEP) {
     const [k, old] = bndBlob.entries().next().value;
     bndBlob.delete(k);
+    loaded.delete(k);
     old.then((x) => URL.revokeObjectURL(x), () => {});
   }
   return p;
@@ -408,7 +412,8 @@ function buildCompareModels(m, idx, now) {
   if (!idx || !idx.hours || !idx.hours.length) return [];
   const hours = new Set(idx.hours.map((h) => kstKeyDate(h).getTime()));
   if (cmpNowOk(idx, now)) hours.add(kstKeyDate(now.slot).getTime());
-  state.cmpHours = [...hours].sort((a, b) => a - b);
+  m._cmpHours = [...hours].sort((a, b) => a - b);
+  if (m === state.m) state.cmpHours = m._cmpHours;
   const charts = (ws) => ws.map((w) => ({ id: "cmp" + w, title: `${w}시간 누적`, domain: "cmp" }));
   const out = [];
   const model = (id, label, attribution, runs) => {
@@ -471,24 +476,14 @@ async function fetchCmpNow() {
     return null;
   }
 }
-async function addCompareModels(m) {
-  try {
-    const res = await fetch(state.base + "compare/index.json?t=" + Date.now(), { cache: "no-store" });
-    if (!res.ok) return;
-    state.cmpIndex = await res.json();
-    state.cmpNow = await fetchCmpNow();
-    m.models.push(...buildCompareModels(m, state.cmpIndex, state.cmpNow));
-  } catch (e) {
-    console.warn("강수 비교 자료 없음", e);   // the other models work without it
-  }
-}
 
 // ------------------------------------------------------------------ 그래프 tab: KIMG / KIML meteograms
 // graphs/index.json (tcomp.yml, hourly; owner 2026-12-07): per model its runs' graphs (one image per run, city and
 // 기온 / 강수) and their plot areas (geom), shown next to the ENS models with the same play bar and observed line.
-function buildGraphModels(idx) {
-  if (!idx || !idx.models) return [];
-  const titles = Object.fromEntries(state.m.models.flatMap((x) => x.charts).filter((c) => c.domain === "graph").map((c) => [c.id, c.title]));
+function buildGraphModels(idx, baseManifest) {
+  const src = baseManifest || state.m;
+  if (!idx || !idx.models || !src) return [];
+  const titles = Object.fromEntries(src.models.flatMap((x) => x.charts).filter((c) => c.domain === "graph").map((c) => [c.id, c.title]));
   return idx.models.filter((m) => m.runs.length).map((m) => {
     const ids = [...new Set(m.runs.flatMap((r) => r.charts))];
     const order = CHIPS.map(([id]) => id).filter((id) => ids.includes(id));
@@ -502,10 +497,6 @@ function buildGraphModels(idx) {
     };
   });
 }
-async function addGraphModels(m) {
-  state.graphModels = buildGraphModels(await fetchJson("graphs/index.json"));
-  m.models.push(...state.graphModels);
-}
 
 // ------------------------------------------------------------------ observed 2 m T on the 그래프 meteograms
 // tcomp/obs.json: ASOS hourly 2 m T per city (KST), updated every hour (tcomp.yml). The red line is drawn here over
@@ -518,7 +509,6 @@ async function fetchJson(path) {
     return null;
   }
 }
-async function loadObs() { state.tcObs = await fetchJson("tcomp/obs.json"); }
 const obsCity = () => state.chart.replace(/^[a-z0-9]+_/, "");
 function hasObs() {                        // this run's graph has a 2 m T panel with its y range, and the city has obs
   const r = run(), g = isEns(M()) && r && r.geom && r.geom[state.chart];
@@ -586,11 +576,24 @@ async function init(keepView, toLatest) {
     const prev = state.m && run() ? run().run : null;
     const prevValid = state.m && prev ? currentValid() : null;
     setStatus("");
-    state.m = await loadManifest();
+    const [m, cmpIdx, cmpNow, graphIdx, tcObs] = await Promise.all([
+      loadManifest(),
+      fetchJson("compare/index.json"),
+      fetchCmpNow(),
+      fetchJson("graphs/index.json"),
+      fetchJson("tcomp/obs.json"),
+    ]);
     live.checked = live.all = Date.now();
-    await addCompareModels(state.m);
-    await addGraphModels(state.m);
-    await loadObs();
+    if (cmpIdx) {
+      state.cmpIndex = cmpIdx;
+      state.cmpNow = cmpNow;
+      m.models.push(...buildCompareModels(m, cmpIdx, cmpNow));
+    }
+    state.graphModels = buildGraphModels(graphIdx, m);
+    m.models.push(...state.graphModels);
+    state.tcObs = tcObs;
+    state.m = m;
+    if (m._cmpHours) state.cmpHours = m._cmpHours;
     $("notice-link").href = state.base + "NOTICE.txt";
     buildModels();
     buildChartPicker();
@@ -616,22 +619,29 @@ async function refreshLive() {
   live.busy = true;
   const before = state.m;
   try {
-    const m = await loadManifest();
+    const [m, cmpIdx, cmpNow, graphIdx] = await Promise.all([
+      loadManifest(),
+      all ? fetchJson("compare/index.json") : Promise.resolve(null),
+      all ? fetchCmpNow() : Promise.resolve(null),
+      all ? fetchJson("graphs/index.json") : Promise.resolve(null),
+    ]);
     live.checked = Date.now();
+    if (all) live.all = now;
     if (!all && m.generated_utc === before.generated_utc) return;
-    const graphs = state.graphModels || [];
-    if (all) {                                  // 강수 비교 and KIMG / KIML graphs have their own index files
-      await addCompareModels(m);
-      await addGraphModels(m);
-      live.all = now;
-    }
-    // not fetched this time, or the fetch failed: keep what the app has
-    if (!m.models.some((x) => x.kind === "cmp")) m.models.push(...buildCompareModels(m, state.cmpIndex, state.cmpNow));
-    if (!all || !state.graphModels.length) { state.graphModels = graphs; m.models.push(...graphs); }
+    const nextCmpIdx = (all && cmpIdx) || state.cmpIndex;
+    const nextCmpNow = all && cmpIdx ? (cmpNow || state.cmpNow) : state.cmpNow;
+    const nextGraphs = all && graphIdx ? buildGraphModels(graphIdx, m) : (state.graphModels || []);
+    if (nextCmpIdx) m.models.push(...buildCompareModels(m, nextCmpIdx, nextCmpNow));
+    m.models.push(...nextGraphs);
     if (paused() || state.m !== before) return;            // started, or reloaded, while the files loaded
     if (JSON.stringify(m.models) === JSON.stringify(before.models)) return;
     const r = run(), onNewest = r && r.nowStep != null && state.step === r.nowStep;   // 레이더 최신 moves on
-    const valid = !r ? null : onNewest && cmpNowOk(state.cmpIndex, state.cmpNow) ? kstKeyDate(state.cmpNow.slot) : currentValid();
+    const valid = !r ? null : onNewest && nextCmpNow && nextCmpNow.tm && cmpNowOk(nextCmpIdx, nextCmpNow)
+      ? kstTmDate(nextCmpNow.tm) : currentValid();
+    state.cmpIndex = nextCmpIdx;
+    state.cmpNow = nextCmpNow;
+    state.graphModels = nextGraphs;
+    if (m._cmpHours) state.cmpHours = m._cmpHours;
     state.m = m;
     buildModels();
     buildChartPicker();
@@ -687,7 +697,7 @@ async function refreshCmpNow() {
   state.m.models = state.m.models.filter((x) => x.kind !== "cmp").concat(buildCompareModels(state.m, state.cmpIndex, now));
   buildModels();
   buildChartPicker();
-  selectModel(state.model, r ? r.run : null, onNewest && cmpNowOk(state.cmpIndex, now) ? kstKeyDate(now.slot) : prevValid);
+  selectModel(state.model, r ? r.run : null, onNewest && now.tm && cmpNowOk(state.cmpIndex, now) ? kstTmDate(now.tm) : prevValid);
 }
 
 // 강수 비교 model sources (IFS, GFS, KIM; owner 2026-11-29): the hour boxes pick the valid hour, the play bar
@@ -1143,13 +1153,17 @@ const onMobileData = () => { const c = navigator.connection; return !!c && (c.sa
 function prefetch() {
   const gen = ++pf.gen;
   const r = run();
+  pf.overlays = new Set();
   if (cmpRunMode()) {                       // every run of this hour (newest first), then the other hours
-    const v = currentValid();
-    pf.queue = cmpFrames(v).reverse().map((i) => url(M().runs[i].run, state.chart, rstep(M().runs[i], v)));
+    const v = currentValid(), seen = new Set();
+    pf.queue = [];
+    const push = (u) => { if (!seen.has(u)) { seen.add(u); pf.queue.push(u); } };
+    cmpFrames(v).reverse().forEach((i) => push(url(M().runs[i].run, state.chart, rstep(M().runs[i], v))));
     for (const ms of M().kind === "cmp" ? state.cmpHours || [] : []) {
       const w = new Date(ms), i = cmpFrames(w).length ? cmpRunFor(w) : -1;
-      if (i >= 0) pf.queue.push(url(M().runs[i].run, state.chart, (w - parseRun(M().runs[i].run)) / 3600e3));
+      if (i >= 0) push(url(M().runs[i].run, state.chart, (w - parseRun(M().runs[i].run)) / 3600e3));
     }
+    if (onMobileData()) pf.queue.splice(2 * PREFETCH_NEAR + 1);
     pump(gen);
     return;
   }
@@ -1159,25 +1173,34 @@ function prefetch() {
   steps.forEach((s) => {
     pf.queue.push(url(r.run, state.chart, s));
     const o = overlayUrl(r, s);
-    if (o) pf.queue.push(o);
+    if (o) { pf.overlays.add(o); pf.queue.push(o); }
   });
   pump(gen);
+}
+function scheduleStepGridUpdate() {
+  if (!pf.raf) pf.raf = requestAnimationFrame(() => { pf.raf = 0; if (state.m && !state.verif) updateStepGrid(); });
 }
 function pump(gen) {
   while (gen === pf.gen && pf.active < PREFETCH_PARALLEL && pf.queue.length) {
     const u = pf.queue.shift();
     if (loaded.has(u)) continue;
     pf.active++;
-    const im = new Image();
     const done = (ok) => {
       pf.active--;
-      if (ok) loaded.add(u);
-      updateStepGrid();
+      if (ok) {
+        loaded.add(u);
+        if (!pf.overlays || !pf.overlays.has(u)) scheduleStepGridUpdate();
+      }
       pump(pf.gen);
     };
-    im.onload = () => done(true);
-    im.onerror = () => done(false);
-    setSrc(im, u);
+    if (u.startsWith("bnd:")) {
+      bndSrc(u).then(() => done(true), () => done(false));
+    } else {
+      const im = new Image();
+      im.onload = () => done(true);
+      im.onerror = () => done(false);
+      im.src = u;
+    }
   }
 }
 
@@ -1190,6 +1213,7 @@ function rainWindow(steps, i) {
 }
 let gridKey = "";
 function render() {
+  if (state.verif) { updateModels(); return; }
   const r = run();
   $("run").classList.toggle("latest", state.runIdx === M().runs.length - 1);
   const steps = stepsFor(r, state.chart);
@@ -1282,7 +1306,12 @@ function showImages(base, overlay, baseUrl, ovUrl, withSpinner, after) {
     if (base.dataset.s !== baseUrl) return;
     loaded.add(baseUrl);
     view.classList.remove("wait", "failed");
-    if ($("status").textContent.startsWith("이미지를")) setStatus("");   // an earlier failed image
+    if (withSpinner) {
+      if ($("status").textContent.startsWith("이미지를")) setStatus("");   // an earlier failed image
+    } else {
+      view.classList.remove("stale");
+      $("cmp-loading").hidden = true;
+    }
     // zoom charts are nearly square: the viewer follows the image's own shape
     if (base.naturalWidth) view.style.aspectRatio = `${base.naturalWidth} / ${base.naturalHeight}`;
     spin(false);
@@ -1295,7 +1324,13 @@ function showImages(base, overlay, baseUrl, ovUrl, withSpinner, after) {
     view.classList.add("failed");
     clearSrc(base);                                          // the next render asks for it again
     spin(false);
-    setStatus("이미지를 불러오지 못했어요. 인터넷 연결을 확인하고 ⟳ 를 눌러 주세요.");
+    if (withSpinner) {
+      setStatus("이미지를 불러오지 못했어요. 인터넷 연결을 확인하고 ⟳ 를 눌러 주세요.");
+    } else {
+      view.classList.remove("stale");
+      $("cmp-loading").textContent = "이미지를 불러오지 못했어요.";
+      $("cmp-loading").hidden = false;
+    }
   };
   if (base.dataset.u !== baseUrl) {
     view.classList.remove("failed");
@@ -1373,9 +1408,15 @@ function openCompare() {
 
 function preloadUrl(u) {
   if (loaded.has(u)) return;
+  const ok = () => { loaded.add(u); if ($("compare-dlg").open) cmpRender(true); };
+  if (u.startsWith("bnd:")) {
+    bndSrc(u).then(ok, () => {});
+    return;
+  }
   const im = new Image();
-  im.onload = () => { loaded.add(u); if ($("compare-dlg").open) cmpRender(true); };
-  setSrc(im, u);
+  im.onload = ok;
+  im.onerror = () => {};
+  im.src = u;
 }
 const cmpReady = (f) => loaded.has(url(f.run.run, state.chart, f.step));
 
@@ -1385,9 +1426,10 @@ function cmpRender(fromLoad) {
   if (!f) return;
   // Until the frame's image has arrived, dim the previous picture and say so (it is not this run).
   const ready = cmpReady(f);
-  document.querySelector("#compare-dlg .viewer").classList.toggle("stale", !ready);
-  $("cmp-loading").hidden = ready;
   if (fromLoad && !ready) return;
+  document.querySelector("#compare-dlg .viewer").classList.toggle("stale", !ready);
+  if (!ready) $("cmp-loading").textContent = "이 런 그림 받는 중…";
+  $("cmp-loading").hidden = ready;
   const newest = idx === frames.length - 1;
   const ov = overlayOf(state.chart);
   const w = ov ? wpshFor(f.run, f.step) : null;
@@ -2239,8 +2281,11 @@ function enableZoom(viewer, layer, onTap) {
     if (pts.size === 1 && now - lastTap < 300) {         // double tap
       const r = viewer.getBoundingClientRect();
       if (s > 1) reset(); else { const px = e.clientX - r.left, py = e.clientY - r.top; s = 2.5; x = px - px * s; y = py - py * s; apply(); }
+      down = null;
+      lastTap = 0;
+    } else {
+      lastTap = now;
     }
-    lastTap = now;
   });
   const end = (e) => { pts.delete(e.pointerId); start = snapshot(); };
   viewer.addEventListener("pointerup", (e) => {
@@ -2251,7 +2296,9 @@ function enableZoom(viewer, layer, onTap) {
     down = null;
     end(e);
   });
-  viewer.addEventListener("pointercancel", end);
+  const cancel = (e) => { down = null; end(e); };
+  viewer.addEventListener("pointercancel", cancel);
+  viewer.addEventListener("lostpointercapture", cancel);
   viewer.addEventListener("pointermove", (e) => {
     if (!pts.has(e.pointerId)) return;
     if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) >= 6) down.moved = true;
@@ -2436,7 +2483,8 @@ function renderVerif() {
 const VF_BOX = { W: 400, H: 230, L: 36, R: 6, T: 20, B: 22 };
 const VF_SPAN_MIN = 8;                    // 24 hours
 function verifExtent(d) {
-  const lastObs = d.obs[vf.city][vf.var].reduce((a, x, i) => (x === null ? a : i), -1);
+  const obs = ((d.obs[vf.city] || {})[vf.var]) || [];
+  const lastObs = obs.reduce((a, x, i) => (x === null ? a : i), -1);
   return lastObs < 0 ? null : [Math.max(0, lastObs - d.days * 8 + 1), Math.min(d.times.length - 1, lastObs + 8)];     // and the next 24 h
 }
 function verifWin(d) {
@@ -2515,8 +2563,8 @@ function verifWire() {
 }
 function verifGraph(d, ext, win) {
   const { W, H, L, R, T, B } = VF_BOX, [w0, w1] = win;
-  const obs = d.obs[vf.city][vf.var];
-  const lines = VF_MODELS.filter(([id]) => !vf.off.has(id)).map(([id, , dash]) => [id, dash, ((d.fc[id] || {})[vf.lead] || {})[vf.city]]).filter((x) => x[2]);
+  const obs = ((d.obs[vf.city] || {})[vf.var]) || [];
+  const lines = VF_MODELS.filter(([id]) => !vf.off.has(id)).map(([id, , dash]) => [id, dash, ((d.fc[id] || {})[vf.lead] || {})[vf.city]]).filter((x) => x[2] && x[2][vf.var]);
   const i0 = Math.max(ext[0], Math.floor(w0)), i1 = Math.min(ext[1], Math.ceil(w1));
   const all = [obs, ...lines.map((x) => x[2][vf.var])];
   const seen = (a, b) => all.flatMap((s) => s.slice(a, b + 1)).filter((x) => x !== null).map((x) => x / 10);

@@ -664,3 +664,36 @@ class Hires(unittest.TestCase):
         self.assertEqual(hires_candidates(CFG, runs, ["aifs"], now), [])
         self.assertEqual(hires_candidates(CFG, {"ifs": {"2026121800": {}}}, ["ifs"], now), [])     # rendered before bundles
         self.assertEqual(hires_candidates(CFG, runs, ["ifs"], dt.datetime(2026, 12, 18, 23, 0))[0], ("ifs", C("2026121800")))
+
+    def test_ens_coalesce_ranges(self):
+        from render import ens
+        items = [(100, 50, "a"), (160, 40, "b"), (1_000_000, 80, "c")]
+        groups = ens.EnsSource._coalesce_ranges(items)
+        self.assertEqual([(s, e, len(g)) for s, e, g in groups], [(100, 199, 2), (1_000_000, 1_000_079, 1)])
+
+    def test_grib_crop_and_accum_extract(self):
+        import eccodes
+        from render import grib, sources
+        h = eccodes.codes_grib_new_from_samples("regular_ll_sfc_grib2")
+        eccodes.codes_set(h, "Ni", 360)
+        eccodes.codes_set(h, "Nj", 181)
+        eccodes.codes_set(h, "latitudeOfFirstGridPointInDegrees", 90.0)
+        eccodes.codes_set(h, "latitudeOfLastGridPointInDegrees", -90.0)
+        eccodes.codes_set(h, "longitudeOfFirstGridPointInDegrees", -180.0)
+        eccodes.codes_set(h, "longitudeOfLastGridPointInDegrees", 179.0)
+        eccodes.codes_set(h, "iDirectionIncrementInDegrees", 1.0)
+        eccodes.codes_set(h, "jDirectionIncrementInDegrees", 1.0)
+        eccodes.codes_set(h, "shortName", "tp")
+        eccodes.codes_set_values(h, np.arange(181 * 360, dtype=np.float64))
+        with tempfile.NamedTemporaryFile(suffix=".grib2") as f:
+            eccodes.codes_write(h, f)
+            f.flush()
+            eccodes.codes_release(h)
+            blob = sources._extract_accum_messages(f.name, {"tp"})
+            self.assertGreater(len(blob), 0)
+            reg = {"lat_min": 20.0, "lat_max": 50.0, "lon_min": 100.0, "lon_max": 150.0}
+            direct = grib.read(f.name, region=reg)
+            ref = grib.read(f.name).crop(**reg)
+            self.assertTrue(np.array_equal(direct.lat, ref.lat))
+            self.assertTrue(np.array_equal(direct.lon, ref.lon))
+            self.assertTrue(np.array_equal(direct[("tp", 0)], ref[("tp", 0)]))

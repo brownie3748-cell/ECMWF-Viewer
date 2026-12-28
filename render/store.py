@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import concurrent.futures as cf
 import datetime as dt
+import hashlib
 import json
 import logging
 import mimetypes
 import os
 import pathlib
 import shutil
+import threading
 import time
 
 log = logging.getLogger(__name__)
@@ -56,6 +58,13 @@ class _Base:
     def _list(self, prefix: str = "") -> dict[str, int]: raise NotImplementedError
     def _delete(self, keys: list[str]) -> None: raise NotImplementedError
 
+    def _get_with_etag(self, key: str) -> tuple[bytes | None, str | None]:
+        return self._get(key), None
+
+    def _put_if_match(self, key: str, data: bytes, cache_control: str, etag: str | None) -> bool:
+        self._put(key, data, cache_control)
+        return True
+
     # ------------------------------------------------------------ request budget
     def month_ops(self) -> dict:
         """Operations counted this billing period (stored in _ops/YYYY-MM-DD.json, the period's first day) plus
@@ -90,6 +99,19 @@ class _Base:
     def put_bytes(self, key: str, data: bytes, cache_control: str) -> None:
         self.ops["class_a"] += 1
         self._put(key, data, cache_control)
+
+    def update_json(self, key: str, fn, cache_control: str = "no-cache, max-age=0", retries: int = 5):
+        """Read-modify-write a JSON object with ETag conditional put so concurrent jobs retry instead of clobbering."""
+        for attempt in range(retries):
+            self.ops["class_b"] += 1
+            raw, etag = self._get_with_etag(key)
+            doc = fn(json.loads(raw) if raw else None)
+            data = json.dumps(doc, separators=(",", ":")).encode()
+            self.ops["class_a"] += 1
+            if self._put_if_match(key, data, cache_control, etag):
+                return doc
+            time.sleep(0.2 * (attempt + 1))
+        raise RuntimeError(f"concurrent update conflict on {key} after {retries} retries")
 
     def inventory_bytes(self) -> dict[str, int] | None:
         """Bytes per top-level folder from the last full listing (INVENTORY_KEY, written by the map poll)."""
@@ -180,21 +202,39 @@ class _Base:
 
 class LocalStore(_Base):
     """Directory-backed store with the same behaviour (used by tests and `--store local:<dir>`)."""
+    _etag_locks: dict[str, threading.Lock] = {}
+    _guard = threading.Lock()
 
     def __init__(self, cfg: dict, root: str | os.PathLike):
         super().__init__(cfg)
         self.root = pathlib.Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
         self.name = f"local:{self.root}"
+        with self._guard:
+            self._lock = self._etag_locks.setdefault(str(self.root.resolve()), threading.Lock())
 
     def _get(self, key):
         p = self.root / key
         return p.read_bytes() if p.exists() else None
 
+    def _get_with_etag(self, key):
+        with self._lock:
+            raw = self._get(key)
+        return (raw, hashlib.md5(raw).hexdigest()) if raw is not None else (None, None)
+
     def _put(self, key, data, cache_control):
         p = self.root / key
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(data)
+
+    def _put_if_match(self, key, data, cache_control, etag):
+        with self._lock:
+            p = self.root / key
+            cur = hashlib.md5(p.read_bytes()).hexdigest() if p.exists() else None
+            if cur != etag:
+                return False
+            self._put(key, data, cache_control)
+            return True
 
     def _list(self, prefix=""):
         return {k: v for k, v in ((p.relative_to(self.root).as_posix(), p.stat().st_size)
@@ -239,9 +279,31 @@ class R2Store(_Base):
         except self.s3.exceptions.NoSuchKey:
             return None
 
+    def _get_with_etag(self, key):
+        try:
+            res = self.s3.get_object(Bucket=self.bucket, Key=key)
+            return res["Body"].read(), res.get("ETag")
+        except self.s3.exceptions.NoSuchKey:
+            return None, None
+
     def _put(self, key, data, cache_control):
         self.s3.put_object(Bucket=self.bucket, Key=key, Body=data, ContentType=_content_type(key),
                            CacheControl=cache_control)
+
+    def _put_if_match(self, key, data, cache_control, etag):
+        from botocore.exceptions import ClientError
+
+        cond = {"IfMatch": etag} if etag else {"IfNoneMatch": "*"}
+        try:
+            self.s3.put_object(Bucket=self.bucket, Key=key, Body=data, ContentType=_content_type(key),
+                               CacheControl=cache_control, **cond)
+            return True
+        except ClientError as e:
+            code = str(e.response.get("Error", {}).get("Code", ""))
+            status = e.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+            if status in (409, 412) or code in ("PreconditionFailed", "ConditionalRequestConflict", "412"):
+                return False
+            raise
 
     def _list(self, prefix=""):
         out = {}

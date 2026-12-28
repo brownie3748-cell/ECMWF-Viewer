@@ -71,11 +71,18 @@ class GefsSource:
         self.e = cfg["ens"]
         self.members = list(range(int(self.e.get("members", 30)) + 1))     # 0 = control
         self.session = requests.Session()
+        self._local = threading.local()
         self.pacer = _Pacer(float(self.e.get("rate_per_min", 100)))
         pts = self.e["points"]
         pad = 1.0                                                          # box around the cities, deg
         self.box = dict(subregion="", leftlon=int(min(p["lon"] for p in pts) - pad), rightlon=int(max(p["lon"] for p in pts) + pad + 1),
                         bottomlat=int(min(p["lat"] for p in pts) - pad), toplat=int(max(p["lat"] for p in pts) + pad + 1))
+
+    def _session(self) -> requests.Session:
+        s = getattr(self._local, "session", None)
+        if s is None:
+            s = self._local.session = requests.Session()
+        return s
 
     def _params(self, run: dt.datetime, step: int, member: int) -> dict:
         p = {"dir": f"/gefs.{run:%Y%m%d}/{run:%H}/atmos/pgrb2ap5", "file": f"{member_name(member)}.t{run:%H}z.pgrb2a.0p50.f{step:03d}"}
@@ -86,10 +93,11 @@ class GefsSource:
 
     def _get(self, params: dict) -> bytes:
         last = None
+        sess = self._session()
         for attempt in range(ATTEMPTS):
             self.pacer.wait()
             try:
-                r = self.session.get(NOMADS, params=params, timeout=TIMEOUT)
+                r = sess.get(NOMADS, params=params, timeout=TIMEOUT)
                 if r.status_code == 200 and r.content[:4] == b"GRIB":
                     return r.content
                 last = RuntimeError(f"HTTP {r.status_code}: {r.content[:80]!r}")
@@ -115,7 +123,7 @@ class GefsSource:
         p = {k: v for k, v in p.items() if not k.startswith(("var_", "lev_"))} | {"var_HGT": "on", "lev_500_mb": "on"}
         self.pacer.wait()
         try:
-            r = self.session.get(NOMADS, params=p, timeout=TIMEOUT)
+            r = self._session().get(NOMADS, params=p, timeout=TIMEOUT)
             if r.status_code == 200 and r.content[:4] == b"GRIB":
                 return "nomads"
         except requests.RequestException as e:

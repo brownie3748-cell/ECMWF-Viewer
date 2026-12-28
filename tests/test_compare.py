@@ -100,6 +100,18 @@ class RadarNow(unittest.TestCase):
             self.assertNotIn("202611282310", doc["series"]["1"])
             self.assertIsNone(st.get_bytes("compare/radar/now/1h_202611282310." + ext))
 
+    def test_run_now_with_one_empty_window(self):
+        cfg = dict(CFG, compare=dict(CFG["compare"], radar_enabled=True))
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.object(compare, "fetch_radar", lambda c, t, w, session=None, tries=3: self._png(True) if w == 3 else None), \
+                mock.patch.object(compare, "radar_frame", lambda c, png, t, w: f"{t:%H%M}-{w}".encode()):
+            st = store_mod.LocalStore(cfg, tmp)
+            compare.run_now(cfg, st, dt.datetime(2026, 11, 28, 23, 25))
+            doc = st.get_json("compare/now.json")
+            self.assertEqual(doc["series"]["1"], {})
+            self.assertIn("3", doc["frames"])
+            self.assertEqual(doc["tm"], max(doc["series"]["3"]))
+
 
 class ForecastGrid(unittest.TestCase):
     def test_parse(self):

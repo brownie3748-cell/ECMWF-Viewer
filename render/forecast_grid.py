@@ -94,7 +94,7 @@ def fetch(cfg, session, usage, product, fc, ef) -> np.ndarray | None:
         except kim.QuotaError:
             raise
         except Exception as e:  # noqa: BLE001
-            log.warning("grid %s %s %s: %r", product, f"{fc:%m%d%H%M}", f"{ef:%m%d%H}", e)
+            log.warning("grid %s %s %s: %s", product, f"{fc:%m%d%H%M}", f"{ef:%m%d%H}", type(e).__name__)
         time.sleep(3 * (attempt + 1))
     return None
 
@@ -122,7 +122,10 @@ def _grid_key(cfg, product, fc, ef):
 
 def _load_grid(st, cfg, product, fc, ef):
     raw = st.get_bytes(_grid_key(cfg, product, fc, ef))
-    return np.load(io.BytesIO(raw))["g"].astype(np.float32) / 10.0 if raw else None
+    if not raw:
+        return None
+    with np.load(io.BytesIO(raw)) as z:
+        return z["g"].astype(np.float32) / 10.0
 
 
 def _save_grid(st, cfg, product, fc, ef, g, sizes):
