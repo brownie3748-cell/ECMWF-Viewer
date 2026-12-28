@@ -125,7 +125,7 @@ function runLabel(s) {
 }
 
 // Model buttons in this order (owner 2026-12-19); models not listed follow in manifest order.
-const MODEL_ORDER = ["aifs", "ifs", "gfs", "kimr"];
+const MODEL_ORDER = ["aifs", "ifs", "gfs", "gdps", "kimr"];
 
 // ------------------------------------------------------------------ manifest helpers
 const M = () => state.m.models.find((x) => x.id === state.model) || state.m.models[0];
@@ -387,8 +387,8 @@ function kstKeyDate(s) {                  // "YYYYMMDDHH" (KST) -> Date
 // for the last hours (KST). Model maps (cmp<window>_<step>) are in each run (manifest r.cmp). Every
 // source becomes one model of kind "cmp" with runs whose urls are keyed by step; the valid time is kept when the
 // source changes, so 레이더 -> KIM shows the same hour.
-// Button order (owner 2026-12-19): 레이더, IFS, GFS, KIM (단기 left out 2026-12-19, 초단기 2026-12-26)
-const CMP_SOURCES = [["radar", "레이더"], ["ifs", "IFS"], ["gfs", "GFS"], ["kimr", "KIM"]];
+// Button order (owner 2026-12-19): 레이더, IFS, GFS, GDPS, KIM (단기 left out 2026-12-19, 초단기 2026-12-26)
+const CMP_SOURCES = [["radar", "레이더"], ["ifs", "IFS"], ["gfs", "GFS"], ["gdps", "GDPS"], ["kimr", "KIM"]];
 const pad3 = (n) => String(n).padStart(3, "0");
 const nowHm = (tm) => `${+tm.slice(8, 10)}:${tm.slice(10, 12)}`;          // "202611290030" -> "0:30"
 function nowRange(tm, w) {                                                 // KST "23:30~0:30"
@@ -477,7 +477,7 @@ async function fetchCmpNow() {
   }
 }
 
-// ------------------------------------------------------------------ 그래프 tab: KIMG / KIML meteograms
+// ------------------------------------------------------------------ 그래프 tab: KIMG / KIML / GDPS meteograms
 // graphs/index.json (tcomp.yml, hourly; owner 2026-12-07): per model its runs' graphs (one image per run, city and
 // 기온 / 강수) and their plot areas (geom), shown next to the ENS models with the same play bar and observed line.
 function buildGraphModels(idx, baseManifest) {
@@ -488,7 +488,7 @@ function buildGraphModels(idx, baseManifest) {
     const ids = [...new Set(m.runs.flatMap((r) => r.charts))];
     const order = CHIPS.map(([id]) => id).filter((id) => ids.includes(id));
     return {
-      id: "g_" + m.id, label: m.label, latest: null, attribution: "기상청 API허브 KIM (공공누리 제1유형)",
+      id: "g_" + m.id, label: m.label, latest: null, attribution: m.attribution || "기상청 API허브 KIM (공공누리 제1유형)",
       charts: order.concat(ids.filter((id) => !order.includes(id))).map((id) => ({ id, title: titles[id] || id, domain: "graph" })),
       runs: m.runs.map((r) => ({                    // oldest first, as in the manifest
         run: r.run, steps: [0], wpsh: null, ext: r.ext, charts: r.charts, geom: r.geom, end_step: r.end_step,
@@ -910,7 +910,7 @@ function buildModels() {
 
 // ENS model: one pill split in two halves, 기온 (plume_<city>) | 강수 (rain_<city>); the city is kept.
 // 그래프 tab (owner 2026-12-07): one row per element, 기온 / 강수, then a button per model (short names)
-const GRAPH_SHORT = { aifsens: "AIFS", ifsens: "ECMWF", gefs: "GFS" };
+const GRAPH_SHORT = { aifsens: "AIFS", ifsens: "IFS", gefs: "GFS" };   // "IFS": six models fit one row
 const graphShort = (mod) => GRAPH_SHORT[mod.id] || mod.label;
 function ensRow(g, label) {
   const box = document.createElement("div");
@@ -2355,7 +2355,7 @@ function enableZoom(viewer, layer, onTap) {
 // verify/index.json (render/verify.py, ~4 times a day): 3-hourly series (x 10) of the ASOS observations and of each model's
 // forecast 1 / 2 / 3 days ahead at the graph cities. The scores are worked out here. AIFS has 6-hourly steps only, so every
 // model is scored at 03 / 09 / 15 / 21 KST, and at the times that all of them have.
-const VF_MODELS = [["ifs", "IFS", ""], ["aifs", "AIFS", "7 4"], ["gfs", "GFS", "2 3"], ["kimr", "KIM", "9 3 2 3"]];
+const VF_MODELS = [["ifs", "IFS", ""], ["aifs", "AIFS", "7 4"], ["gfs", "GFS", "2 3"], ["gdps", "GDPS", "13 4"], ["kimr", "KIM", "9 3 2 3"]];
 const VF_VARS = [["t", "기온", "℃", "높게", "낮게"], ["h", "습도", "%p", "높게", "낮게"], ["p", "해면기압", "hPa", "높게", "낮게"], ["r", "강수", "mm", "많게", "적게"]];
 const VF_LEADS = [["1", "1일 전 예보"], ["2", "2일 전 예보"], ["3", "3일 전 예보"]];
 const VF_CITIES = CHIPS.filter(([id]) => id.startsWith("plume_")).map(([id, name]) => [id.slice(6), name]);

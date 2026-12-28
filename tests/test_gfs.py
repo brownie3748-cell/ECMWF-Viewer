@@ -26,7 +26,7 @@ def test_gfs_model_config():
     cfg = _cfg()
     assert gfs.is_gfs(cfg) and isinstance(sources.make_sources(cfg), gfs.GfsSource)
     steps = fetch.published_steps(0, cfg)
-    assert steps[:3] == [0, 3, 6] and steps[-1] == 384 and len(steps) == 129       # owner 2026-12-19: 3-hourly
+    assert steps[:3] == [0, 3, 6] and steps[-1] == 300 and len(steps) == 101       # owner 2026-12-19: 3-hourly; 12-29: to +300 h
     assert fetch.published_steps(6, cfg) == steps
     assert fetch.tp_window(150, cfg) == 3 and cfg["site"]["retention_runs"] == 10
     assert cfg["data"]["run_hours"] == [0, 6, 12, 18] and not cfg["site"].get("zoom")
@@ -102,9 +102,19 @@ def test_gefs_config_and_bilinear():
     cfg = config.for_model(config.load(), "gefs")
     assert ens.is_ens(cfg) and isinstance(sources.make_sources(cfg), gefs.GefsSource)
     st = ens.steps(cfg, 12)
-    assert st[:3] == [0, 6, 12] and st[-1] == 384 and len(st) == 65
+    assert st[:3] == [0, 6, 12] and st[-1] == 300 and len(st) == 51
     assert len(cfg["site"]["charts"]) == 18 and cfg["data"]["run_hours"] == [0, 6, 12, 18]
     assert gefs.member_name(0) == "gec00" and gefs.member_name(7) == "gep07"
     lat, lon = np.array([38.0, 37.5, 37.0]), np.array([126.0, 126.5, 127.0])       # N -> S, like the NOMADS cut
     vals = np.add.outer(lat, lon * 0.0) + lon[None, :] * 10.0
     assert abs(gefs.bilinear(vals, lat, lon, 37.25, 126.75) - (37.25 + 1267.5)) < 1e-6
+
+
+def test_gdps_config():
+    from render import gdps
+    cfg = config.for_model(config.load(), "gdps")
+    assert gdps.is_gdps(cfg) and isinstance(sources.make_sources(cfg), gdps.GdpsSource)
+    steps = fetch.published_steps(0, cfg)
+    assert steps[47:51] == [141, 144, 150, 156] and steps[-1] == 240 and len(steps) == 65
+    assert fetch.published_steps(12, cfg) == steps and len(gdps.wanted(cfg)) == 36
+    assert cfg["site"]["retention_runs"] == 5 and cfg["data"]["run_hours"] == [0, 12]

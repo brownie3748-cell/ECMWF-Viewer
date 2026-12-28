@@ -412,7 +412,7 @@ aws_tp_pattern = ":APCP:surface:"
 retention_runs = 10             # newest complete runs kept on the published site (2.5 days; owner 2026-12-19, was 12 = 3 days)
 lookback_runs = 18              # how many past 6-hourly cycles to consider when polling
 fail_after_h = 14               # a run that still fails to render this long after its run time turns the poll job red
-process_order = ["ifs", "aifs", "aifsens", "ifsens", "gfs", "gefs", "kimg", "kimr", "ifs01"]   # within a cycle: lightest model first (0.1 deg is slowest)
+process_order = ["ifs", "aifs", "aifsens", "ifsens", "gfs", "gdps", "gefs", "kimg", "kimr", "ifs01"]   # within a cycle: lightest model first (0.1 deg is slowest)
 workers = 4                     # parallel render processes
 live_publish_s = 300            # a run is published step by step: its manifest entry is rewritten at most this often (300 s: 2026-12-21, R2 Class A; was 60 s)
                                 # KIM too since 2026-12-22 (was after every step: ~680 of its ~1000 writes a run). Owner 2026-11-27: "see the first steps before the last"
@@ -475,9 +475,9 @@ charts = [
 id = "ifs"
 label = "IFS 0.25°"
 charts = "all"
-# 00/12Z to +360 h (owner 2026-11-27; measured 2026-11-26: +246..+360 h published, the +360 h file ~30 s after
-# +240 h). 06/18Z stay at +144 h (+150 h: 404). IFS 0.1 deg also reaches +360 h on 00/12Z (measured 2026-12-18: +360 h 200, +366 h 404).
-override = { data = { max_step_main = 360 } }
+# 00/12Z to +300 h (owner 2026-12-29: no model beyond +300 h; IFS publishes to +360 h, measured 2026-11-26).
+# 06/18Z stay at +144 h (+150 h: 404). IFS 0.1 deg also reaches +360 h on 00/12Z (measured 2026-12-18: +360 h 200, +366 h 404).
+override = { data = { max_step_main = 300 } }
 
 [[models]]
 id = "ifs01"
@@ -489,7 +489,7 @@ charts = "all"
 resolution = "0p1"
 grid_deg = 0.1
 run_hours = [0, 12]               # 06/18Z stay 0.25 deg: R2 Class A budget, ~-2.5k writes/day estimated (owner 2026-12-06, 2026-12-18)
-max_step_main = 360               # 0.1 deg has 85 steps to +360 h on 00/12Z (measured 2026-11-14), like the IFS 0.25 deg runs it replaces
+max_step_main = 300               # +300 h like the IFS 0.25 deg runs it replaces (owner 2026-12-29: no model beyond +300 h)
 [[models.override.data.groups]]
 levtype = "pl"
 levelist = [1000]
@@ -533,8 +533,8 @@ charts = "all"
 model = "aifs-single"
 tp_short_accum_h = 6            # AIFS output is 6-hourly only
 publish_every_h = 6
-max_step_main = 360             # owner 2026-11-27: every run to +360 h (measured 2026-11-26 12/18Z: +360 h published)
-max_step_short = 360            # 06/18Z too: AIFS publishes 0-360 h for every run (measured 2026-11-21 06Z: 61 steps)
+max_step_main = 300             # owner 2026-12-29: no model beyond +300 h (AIFS publishes to +360 h)
+max_step_short = 300            # 06/18Z too: AIFS publishes every step for every run (measured 2026-11-21 06Z)
 [models.override.site]
 render_version = 18             # 18: vorticity on the 500 hPa wide map; 17: theta-e palette; 16: 500 hPa vorticity, theta-e charts; 15: H + gpm at 500 hPa highs on the wide map; 14: WPSH search to 170E + secondary centre; 13: KMA rain cut-off for snowfall; 12: snow area on msl, snow chart; 11: 06/18Z runs to +240 h; 10: stable labels, province lines, terrain-only smoothing; 9: 2 m temperature chart, labelled isotherms; 8: filled contours in map x/y; 7: Lambert map for every model (AIFS skipped version 6, the IFS 3-hourly switch)
 [[models.override.data.groups]]
@@ -569,7 +569,7 @@ charts = ["plume_seoul", "plume_cheongju", "plume_daejeon", "plume_gangneung", "
 [models.override.data]
 source = "ens"
 model = "aifs-ens"
-run_hours = [0, 6, 12, 18]        # all four runs go to +360 h (measured 2026-11-24)
+run_hours = [0, 6, 12, 18]        # all four runs go to +360 h (measured 2026-11-24); drawn to +300 h
 [models.override.ens]
 files = ["cf", "pf"]
 # Points (ASOS station coordinates, rounded): one plume chart "plume_<id>" each; the download is the same for any
@@ -585,7 +585,7 @@ points = [
   { id = "busan", name = "Busan", lat = 35.1, lon = 129.03, stn = 159 },
   { id = "jeju", name = "Jeju", lat = 33.51, lon = 126.53, stn = 184 },
 ]
-max_step = 360
+max_step = 300
 every_h = 6
 parallel_steps = 6
 source_order = ["google", "ecmwf"]  # azure answered 409 for aifs-ens (measured)
@@ -610,11 +610,11 @@ charts = ["plume_seoul", "plume_cheongju", "plume_daejeon", "plume_gangneung", "
 [models.override.data]
 source = "ens"
 model = "ifs"
-run_hours = [0, 12]                # 06/18Z runs stop at +144 h (measured): 00/12Z only, to +360 h
+run_hours = [0, 12]                # 06/18Z runs stop at +144 h (measured): 00/12Z only, to +300 h
 [models.override.ens]
 files = ["ef"]                     # one file per step, 50 members, no control at 0.25 deg (measured 2026-11-25)
 det_line = "IFS 0.25"              # owner 2026-12-19: the IFS 0.25 deg forecast of the run drawn where the control would be
-                                   # (oper files, same steps: 3-hourly to 144 h, then 6-hourly to 360 h)
+                                   # (oper files, same steps: 3-hourly to 144 h, then 6-hourly to 300 h)
 max_step_short = 144
 switch_h = 144
 every_h_long = 6
@@ -631,7 +631,7 @@ points = [
   { id = "busan", name = "Busan", lat = 35.1, lon = 129.03, stn = 159 },
   { id = "jeju", name = "Jeju", lat = 33.51, lon = 126.53, stn = 184 },
 ]
-max_step = 360
+max_step = 300
 every_h = 3
 parallel_steps = 8
 source_order = ["google", "ecmwf"]
@@ -652,8 +652,8 @@ credit = "Adapted from 'ECMWF IFS 15-day Ensemble Forecast Data' by ECMWF, CC BY
 id = "gfs"
 label = "GFS 0.25°"
 charts = "all"
-# Owner 2026-12-19: every run (00/06/12/18Z), 3-hourly to +384 h (06Z +381/+384 h: 200, measured 2026-12-18), 2.5 days
-# kept (10 runs). Estimated ~335 MB and ~260 R2 writes per run (129 step bundles + soundings).
+# Owner 2026-12-19: every run (00/06/12/18Z), 3-hourly, 2.5 days kept (10 runs). Owner 2026-12-29: to +300 h (was
+# +384 h): 101 step bundles a run, ~260 MB (estimated).
 [models.override.data]
 source = "gfs"
 run_hours = [0, 6, 12, 18]
@@ -662,13 +662,78 @@ publish_every_h = 3
 publish_every_h_long = 3
 tp_short_accum_h = 3            # 3 h precipitation at every step (render/gfs.py turns CSNOW into the 3 h share with snow)
 tp_long_accum_h = 3
-max_step_main = 384
-max_step_short = 384
+max_step_main = 300
+max_step_short = 300
 [models.override.site]
 render_version = 2              # 2: snow area on msl (csnow), sounding files; 1: first GFS charts
 [models.override.style]
 model_label = "NOAA GFS 0.25deg"
 credit = "Adapted from 'NOAA/NCEP Global Forecast System (GFS)' data, public domain (https://www.nco.ncep.noaa.gov/pmb/products/gfs/). Modified: cropped, derived and rendered."
+
+[[models]]
+id = "gdps"
+label = "GDPS"
+charts = "all"
+# Owner 2026-12-29: ECCC's global model, 00/12Z, 3-hourly to +144 h then 6-hourly to its last step (+240 h), 2.5 days
+# kept (5 runs). 65 step bundles a run, ~0.17 GB (estimated). render/gdps.py; no key, no KMA quota.
+[models.override.data]
+source = "gdps"
+run_hours = [0, 12]
+grid_deg = 0.15
+publish_every_h = 3
+publish_every_h_long = 6
+tp_short_accum_h = 3
+tp_long_accum_h = 6
+max_step_main = 240
+max_step_short = 240
+[[models.override.data.groups]]
+levtype = "pl"
+levelist = [1000]
+param = ["gh"]
+[[models.override.data.groups]]
+levtype = "sfc"
+param = ["msl", "sp", "tp", "2t", "10u", "10v", "2d", "sf"]   # sf: snow water equivalent (snow area on msl)
+[[models.override.data.groups]]
+levtype = "pl"
+levelist = [925, 850]
+param = ["gh", "t", "u", "v", "q"]
+[[models.override.data.groups]]
+levtype = "pl"
+levelist = [700]
+param = ["gh", "t", "u", "v", "r"]
+[[models.override.data.groups]]
+levtype = "pl"
+levelist = [500, 300, 200]
+param = ["gh", "t", "u", "v"]
+[models.override.gdps]
+min_age_h = 3.5                  # the +240 h files were stamped about 5 h after the cycle (measured 2026-12-28)
+parallel = 8
+[models.override.domains.default]
+barb_every = 13                 # the same spacing in degrees as 8 points at 0.25 deg
+vector_every = 5
+[models.override.domains.wide]
+barb_every = 20
+vector_every = 10
+[models.override.charts.mfc]
+smooth_sigma = 1.7
+[models.override.charts.t2m]
+smooth_sigma = 1.7
+[models.override.charts.snow]
+smooth_sigma = 1.7
+[models.override.charts.gz.vorticity]
+smooth_sigma = 1.7
+[models.override.charts.ept]
+smooth_sigma = 1.0
+[models.override.charts.anom]
+smooth_sigma = 1.7
+[models.override.charts.msl]
+smooth_sigma = 1.3
+[models.override.site]
+retention_runs = 5              # 2.5 days of 00/12Z runs
+render_version = 1
+[models.override.style]
+model_label = "ECCC GDPS 0.15deg"
+credit = "Data Source: Environment and Climate Change Canada (GDPS). Modified: cropped, derived and rendered."
 
 [[models]]
 id = "gefs"
@@ -700,7 +765,7 @@ points = [
   { id = "busan", name = "Busan", lat = 35.1, lon = 129.03, stn = 159 },
   { id = "jeju", name = "Jeju", lat = 33.51, lon = 126.53, stn = 184 },
 ]
-max_step = 384
+max_step = 300
 every_h = 6
 parallel_steps = 3
 source_order = ["nomads"]
@@ -895,7 +960,7 @@ bundle = true                   # 2026-12-19: a map step's charts in one file b_
 [compare]
 domain = "korea"
 max_step = 72                       # model steps kept for comparison (3-day site window)
-models = { kimr = [1, 3], ifs = [3], gfs = [3] }   # windows (h) per model; AIFS left out (owner: 6 h totals only); GFS 2026-12-19
+models = { kimr = [1, 3], ifs = [3], gfs = [3], gdps = [3] }   # windows (h) per model; AIFS left out (owner: 6 h totals only); GFS 2026-12-19, GDPS 12-29
 title = "{window}h Precipitation (mm)"
 windows = [1, 3]
 prefix = "compare/"
@@ -937,7 +1002,7 @@ retries = 4
 [verify]
 # 검증 tab (owner 2026-12-22): 2 m T, RH and MSLP of these models against ASOS at the graph cities (render/verify.py, run
 # hourly with tcomp). Only 00 / 12Z runs, which every model has, so all are compared at the same leads.
-models = ["ifs", "aifs", "gfs", "kimr"]
+models = ["ifs", "aifs", "gfs", "gdps", "kimr"]
 prefix = "verify/"
 run_hours = [0, 12]
 lead_days = [1, 2, 3]               # day N: +24N to +24N+11 h
@@ -954,6 +1019,13 @@ keep_runs = 4
 parallel = 3
 timeout_s = 90
 retries = 4
+[kimgraph.gdps]                      # GDPS graphs: city values taken while the maps are rendered (no extra download)
+from_maps = true
+label = "GDPS"
+model_label = "ECCC GDPS 0.15deg"
+credit = "Data Source: Environment and Climate Change Canada (GDPS). Modified: point values extracted and plotted."
+attribution = "Data Source: Environment and Climate Change Canada"
+keep_runs = 5
 [kimgraph.kimg]
 label = "KIMG"
 model_label = "KIM global 8km (NE57)"

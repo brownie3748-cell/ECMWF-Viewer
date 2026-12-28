@@ -1,4 +1,5 @@
-"""그래프 tab: KIMG (8 km) and KIML deterministic meteograms of the ENS cities (owner 2026-12-07).
+"""그래프 tab: KIMG (8 km) and KIML deterministic meteograms of the ENS cities (owner 2026-12-07), and GDPS ones (owner
+2026-12-29) drawn from the city values its map run leaves in meta.json.
 
 Only what the graphs need is fetched (owner: "only fetch data you need to draw"):
 - KIMG (KMA API Hub nph-kim_nc_xy_txt2, group KIMG, nwp NE57): per step one small box around the cities for each of
@@ -33,6 +34,7 @@ import numpy as np
 import requests
 
 from . import ens
+from .gefs import bilinear
 
 log = logging.getLogger(__name__)
 KST = dt.timedelta(hours=9)
@@ -79,6 +81,28 @@ class Hub:
                 last = type(e).__name__
             time.sleep(3 * (i + 1))
         raise RuntimeError(f"{url.rsplit('/', 1)[-1]}: {last}")
+
+
+# ------------------------------------------------------------------ graphs from a map model's own fields (GDPS)
+def from_maps(cfg: dict) -> bool:
+    return bool(cfg.get("kimgraph", {}).get(cfg.get("model_id"), {}).get("from_maps"))
+
+
+def point_series(cfg: dict, F) -> dict[str, dict[str, float]]:
+    """{city: {series key: value}} of one rendered step, in the units of the KIMG series (bilinear)."""
+    out: dict = {}
+    for p in ens.graph_points(cfg):
+        row = {}
+        for key, field, off, scale in (("z500", ("gh", 500), 0.0, 1.0), ("t850", ("t", 850), -273.15, 1.0),
+                                       ("t925", ("t", 925), 0.0, 1.0), ("q850", ("q", 850), 0.0, 1.0),
+                                       ("q925", ("q", 925), 0.0, 1.0), ("t2m", ("2t", 0), -273.15, 1.0),
+                                       ("tp", ("tp", 0), 0.0, 1000.0)):
+            if field in F.data:
+                v = bilinear(F[field], F.lat, F.lon, p["lat"], p["lon"]) * scale + off
+                if np.isfinite(v):
+                    row[key] = round(v, 6 if key.startswith("q") else 2)
+        out[p["id"]] = row
+    return out
 
 
 # ------------------------------------------------------------------ KIMG
@@ -224,6 +248,50 @@ def usage_key(day: str) -> str:
     return f"_ops/kmagraph-{day}.json"
 
 
+def _draw(cfg: dict, st, have: dict, run_time: dt.datetime, series: dict, mc: dict, clim: dict) -> dict:
+    """Draw one run's graphs, store them and add the run to the model's index entry `have`."""
+    c, rs = cfg["kimgraph"], f"{run_time:%Y%m%d%H}"
+    with tempfile.TemporaryDirectory() as t:
+        res = ens.render_det(cfg, run_time, series, mc["model_label"], mc["credit"], clim, pathlib.Path(t))
+        st.check_budget(len(res["charts"]) + 2)
+        for cid in res["charts"]:
+            st.put_bytes(f"{c['prefix']}{have['id']}/{rs}/{cid}.{res['ext']}",
+                         (pathlib.Path(t) / f"{cid}.{res['ext']}").read_bytes(), cfg["storage"]["image_cache_control"])
+    have["runs"].append({"run": rs, "ext": res["ext"], "charts": res["charts"], "geom": res["geom"],
+                         "end_step": max((s for row in series.values() for s in row), default=0)})
+    return res
+
+
+def _prune(cfg: dict, st, have: dict, keep: int) -> bool:
+    have["runs"].sort(key=lambda r: r["run"])
+    old = have["runs"][:-keep]
+    for r in old:
+        st.delete_keys([f"{cfg['kimgraph']['prefix']}{have['id']}/{r['run']}/{cid}.{r['ext']}" for cid in r["charts"]], {})
+    have["runs"] = have["runs"][-keep:]
+    return bool(old)
+
+
+def _from_maps(cfg: dict, st, mid: str, mc: dict, have: dict, clim: dict, lines: list) -> bool:
+    """Graphs of the model's finished map runs that have none yet, from the city values in their meta.json."""
+    man = {m["id"]: m for m in (st.get_json("index.json") or {}).get("models", [])}
+    done, changed = {r["run"] for r in have["runs"]}, False
+    for e in man.get(mid, {}).get("runs", [])[-mc["keep_runs"]:]:
+        rs = e["run"]
+        if e.get("partial") or rs in done:
+            continue
+        gs = (st.get_json(f"{mid}/{rs}/meta.json") or {}).get("gs") or {}
+        series: dict = {}
+        for step, cities in gs.items():
+            for city, vals in cities.items():
+                series.setdefault(city, {})[int(step)] = vals
+        if not series:
+            continue
+        res = _draw(cfg, st, have, dt.datetime.strptime(rs, "%Y%m%d%H"), series, mc, clim)
+        lines.append(f"- {mid} {rs}: {len(res['charts'])} graphs from the map run")
+        changed = True
+    return changed
+
+
 def run(cfg: dict, st, now: dt.datetime | None = None) -> list[str]:
     from . import kim
     c = cfg["kimgraph"]
@@ -277,35 +345,31 @@ def run(cfg: dict, st, now: dt.datetime | None = None) -> list[str]:
                     st.put_bytes(usage_key(day), json.dumps(usage).encode(), "no-cache")
                     saved_calls = usage["calls"]
                 continue
-            with tempfile.TemporaryDirectory() as t:
-                res = ens.render_det(cfg, rt, series, mc["model_label"], mc["credit"], clim, pathlib.Path(t))
-                st.check_budget(len(res["charts"]) + 2)
-                for cid in res["charts"]:
-                    st.put_bytes(f"{c['prefix']}{mid}/{rs}/{cid}.{res['ext']}",
-                                 (pathlib.Path(t) / f"{cid}.{res['ext']}").read_bytes(),
-                                 cfg["storage"]["image_cache_control"])
+            res = _draw(cfg, st, have, rt, series, mc, clim)
             cj = series.get("cheongju", {})
-            have["runs"].append({"run": rs, "ext": res["ext"], "charts": res["charts"], "geom": res["geom"],
-                                 "end_step": max((s for row in series.values() for s in row), default=0)})
             changed = True
             lines.append(f"- {mid} {rs}: {len(res['charts'])} graphs, {usage['calls'] - c0} calls, "
                          f"{(usage['bytes'] - b0) / 1e6:.1f} MB from the hub, {time.monotonic() - t0:.0f} s (measured); "
                          f"Cheongju t2m +0..: {[cj.get(s, {}).get('t2m') for s in sorted(cj)[:4]]}")
             break
-        have["runs"].sort(key=lambda r: r["run"])
-        old_runs = have["runs"][:-c["keep_runs"]]
-        if old_runs:
-            for r in old_runs:
-                st.delete_keys([f"{c['prefix']}{mid}/{r['run']}/{cid}.{r['ext']}" for cid in r["charts"]], {})
-            have["runs"] = have["runs"][-c["keep_runs"]:]
-            changed = True
+        changed = _prune(cfg, st, have, c["keep_runs"]) or changed
+    for mid, mc in c.items():                            # graphs from a map model's run (GDPS)
+        if not (isinstance(mc, dict) and mc.get("from_maps")):
+            continue
+        have = models.setdefault(mid, {"id": mid, "label": mc["label"], "runs": []})
+        have.update(label=mc["label"], attribution=mc["attribution"])
+        try:
+            changed = _from_maps(cfg, st, mid, mc, have, clim, lines) or changed
+        except Exception as e:  # noqa: BLE001
+            lines.append(f"- {mid}: {str(e)[:160]}")
+        changed = _prune(cfg, st, have, mc["keep_runs"]) or changed
     if usage["calls"] != saved_calls:
         st.check_budget(1)
         st.put_bytes(usage_key(day), json.dumps(usage).encode(), "no-cache")
     if changed or not idx:
         st.check_budget(1)
         doc = {"schema": 1, "generated_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-               "models": [models[m] for m in ("kimg", "kiml") if m in models]}
+               "models": [models[m] for m in ("kimg", "kiml", "gdps") if m in models]}
         st.put_bytes(c["prefix"] + "index.json", json.dumps(doc, separators=(",", ":")).encode(), "no-cache, max-age=0")
     lines.append(f"- KMA API Hub today (this job): {usage['calls']} calls, {usage['bytes'] / 1e6:.1f} MB")
     return lines

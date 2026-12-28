@@ -71,7 +71,8 @@ def manifest(cfg: dict, runs: dict[str, dict[str, dict]]) -> dict:
         for r in rs:
             r.pop("bytes", None)
             if mc["data"].get("source") == "ens":        # plume: the app shows "<last valid time>까지"
-                r["end_step"] = config_mod.ens_last_step(mc, int(r["run"][8:10]))
+                drawn = next((g.get("h") for g in (r.get("geom") or {}).values()), None)    # older runs may go further
+                r["end_step"] = drawn or config_mod.ens_last_step(mc, int(r["run"][8:10]))
                 # runs rendered before the rain_* graphs (2026-11-27) have the temperature graphs only
                 r.setdefault("charts", [c["id"] for c in mc["site"]["charts"] if c["id"].startswith("plume_")])
             elif any(c["id"].startswith("a_") for c in mc["site"]["charts"]):     # runs rendered before 편차 maps
