@@ -344,7 +344,7 @@ class KimHourly(unittest.TestCase):
         self.assertEqual(h[:4], [1, 2, 4, 5])
         self.assertTrue(fetch.is_hourly_only(1, k) and not fetch.is_hourly_only(3, k))
         self.assertEqual(fetch.hourly_steps(0, CFG), [])
-        self.assertEqual([fetch.tp_window(s, k) for s in (1, 2, 4, 84)], [1, 1, 1, 1])   # owner 2026-11-25: mm/h
+        self.assertEqual([fetch.tp_window(s, k) for s in (1, 2, 48, 51, 84)], [1, 1, 1, 3, 3])   # 3 h totals after the hourly steps
 
     def test_cost_and_fields(self):
         k = config.for_model(CFG, "kimr")

@@ -361,6 +361,20 @@ def render_run(cfg: dict, sources, run: dt.datetime, site: pathlib.Path, work: p
                             if allow == 0 or type(e).__name__ == "QuotaError":
                                 raise
                             log.warning("%s %s +%d: no precipitation window (%s)", model, run_s, step, str(e)[:160])
+                    # 강수 비교: a window shorter than the step's own (KIM 1 h map at a 3 h step) needs one more hour
+                    for w in compare_windows(cfg):
+                        if w >= fetch.tp_window(step, cfg) or step > cfg["compare"]["max_step"] or step - w in steps:
+                            continue
+                        try:
+                            rp = sources.fetch_step(run, step - w, gdir, tp_only=True)
+                            dl_seconds += rp["seconds"]
+                            box = compare_box(cfg, grib.read(rp["path"], cfg["data"]["read_region"]))
+                            save_tp(gdir / "tp", step - w, box[2])
+                            pathlib.Path(rp["path"]).unlink()
+                        except RuntimeError as e:                  # only that map is lost
+                            if type(e).__name__ == "QuotaError":
+                                raise
+                            log.warning("%s %s +%d: no %d h 강수 비교 window (%s)", model, run_s, step, w, str(e)[:160])
                     futures.append(pool.submit(render_step, run_s, step, r["path"], tp_prev, str(rdir)))
                     # keep at most 2 x workers steps of GRIB on disk
                     while sum(not f.done() for f in futures) > 2 * cfg["site"]["workers"]:

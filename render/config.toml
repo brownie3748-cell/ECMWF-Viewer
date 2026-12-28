@@ -850,7 +850,8 @@ max_step_short = 84
 publish_every_h = 3              # owner 2026-11-15: 3-hourly
 publish_every_h_long = 3
 tp_short_accum_h = 1              # owner 2026-11-25: hourly precipitation (mm/h) instead of 3 h totals
-tp_long_accum_h = 1
+tp_long_accum_h = 3               # owner 2026-12-29: after the hourly steps (+48 h) the 3 h total, so no rain is skipped
+tp_switch_h = 48                  # = hourly.until_h
 # Owner 2026-11-24: surface charts every hour. In between the 3-hourly steps only these fields are fetched
 # (msl and t2m charts: MSLP, precipitation of the last hour, snow area, 2 m temperature, 10 m wind; sp for the
 # terrain smoothing). Owner 2026-11-25: also the snow chart every hour, which needs r2 (2 m RH), 850 hPa T and
