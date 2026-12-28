@@ -27,12 +27,12 @@ class Steps(unittest.TestCase):
         self.assertEqual(fetch.published_steps(18, CFG)[-1], 144)
         self.assertEqual(fetch.published_steps(0, CFG)[47:51], [141, 144, 150, 156])
         aifs = config.for_model(CFG, "aifs")
-        self.assertEqual(len(fetch.published_steps(0, aifs)), 61)      # owner 2026-11-27: every run to +360 h
-        self.assertEqual(fetch.published_steps(6, aifs)[-1], 360)
+        self.assertEqual(len(fetch.published_steps(0, aifs)), 51)      # owner 2026-12-29: no model beyond +300 h
+        self.assertEqual(fetch.published_steps(6, aifs)[-1], 300)
         ifs = config.for_model(CFG, "ifs")
-        self.assertEqual((len(fetch.published_steps(0, ifs)), fetch.published_steps(12, ifs)[-1]), (85, 360))
+        self.assertEqual((len(fetch.published_steps(0, ifs)), fetch.published_steps(12, ifs)[-1]), (75, 300))
         self.assertEqual(fetch.published_steps(18, ifs)[-1], 144)       # 06/18Z: +144 h (+150 h: 404, measured)
-        self.assertEqual(fetch.published_steps(0, config.for_model(CFG, "ifs01"))[-1], 360)   # 0.1 deg: +360 h (measured 2026-12-18)
+        self.assertEqual(fetch.published_steps(0, config.for_model(CFG, "ifs01"))[-1], 300)   # 0.1 deg: same +300 h as IFS
 
     def test_tp_window(self):
         self.assertEqual(fetch.tp_window(144, CFG), 3)
@@ -47,7 +47,7 @@ class Steps(unittest.TestCase):
 
 class Models(unittest.TestCase):
     def test_model_ids(self):
-        self.assertEqual(config.model_ids(CFG), ["ifs", "aifs", "aifsens", "ifsens", "gfs", "gefs", "kimr"])   # ifs01 off 2026-12-07
+        self.assertEqual(config.model_ids(CFG), ["ifs", "aifs", "aifsens", "ifsens", "gfs", "gdps", "gefs", "kimr"])   # ifs01 off 2026-12-07
 
     def test_chart_lists(self):
         ifs = config.for_model(CFG, "ifs")
@@ -206,7 +206,7 @@ class Manifest(unittest.TestCase):
                             for r in ("2026111506", "2026111500")}}
             m = site.write_manifest(CFG, st, runs)
             self.assertEqual(m["schema_version"], 2)
-            self.assertEqual([x["id"] for x in m["models"]], ["ifs", "aifs", "aifsens", "ifsens", "gfs", "gefs", "kimr"])   # ifs01 off 2026-12-07   # kimz gone 2026-11-24
+            self.assertEqual([x["id"] for x in m["models"]], ["ifs", "aifs", "aifsens", "ifsens", "gfs", "gdps", "gefs", "kimr"])   # ifs01 off 2026-12-07   # kimz gone 2026-11-24
             ifs = m["models"][0]
             self.assertEqual([r["run"] for r in ifs["runs"]], ["2026111500", "2026111506"])   # oldest first
             self.assertEqual(ifs["latest"], "2026111506")
@@ -344,7 +344,7 @@ class KimHourly(unittest.TestCase):
         self.assertEqual(h[:4], [1, 2, 4, 5])
         self.assertTrue(fetch.is_hourly_only(1, k) and not fetch.is_hourly_only(3, k))
         self.assertEqual(fetch.hourly_steps(0, CFG), [])
-        self.assertEqual([fetch.tp_window(s, k) for s in (1, 2, 4, 84)], [1, 1, 1, 1])   # owner 2026-11-25: mm/h
+        self.assertEqual([fetch.tp_window(s, k) for s in (1, 2, 48, 51, 84)], [1, 1, 1, 3, 3])   # 3 h totals after the hourly steps
 
     def test_cost_and_fields(self):
         k = config.for_model(CFG, "kimr")
@@ -375,8 +375,8 @@ class KimHourly(unittest.TestCase):
                                 "ifsens": {"2026112512": dict(e, run="2026112512")},
                                 "ifs": {"2026112512": dict(e, run="2026112512")}})
         by = {x["id"]: x["runs"][-1] for x in m["models"] if x["runs"]}
-        self.assertEqual(by["aifsens"]["end_step"], 360)   # AIFS-ENS 18Z also to +360 h (12/11 03 KST)
-        self.assertEqual(by["ifsens"]["end_step"], 360)
+        self.assertEqual(by["aifsens"]["end_step"], 300)   # AIFS-ENS 18Z also to +300 h
+        self.assertEqual(by["ifsens"]["end_step"], 300)
         self.assertNotIn("end_step", by["ifs"])
 
 
@@ -411,7 +411,7 @@ class AifsEns(unittest.TestCase):
         self.assertEqual(ids, [f"{g}_{p['id']}" for g in ("plume", "rain") for p in e["ens"]["points"]])  # 2 per point
         for city in ("seoul", "cheongju", "daejeon", "gangneung", "jeju"):
             self.assertIn(f"plume_{city}", ids)
-        self.assertEqual(len(ens.steps(e)), 61)                       # 0-360 h every 6 h (measured)
+        self.assertEqual(len(ens.steps(e)), 51)                       # 0-300 h every 6 h
         self.assertIsInstance(sources.make_sources(e), ens.EnsSource)
         for mid in ("ifs", "aifs"):                                    # map models do not get the graph chart
             self.assertNotIn("plume_seoul", [c["id"] for c in config.for_model(CFG, mid)["site"]["charts"]])
@@ -582,11 +582,11 @@ class AifsEns(unittest.TestCase):
         from render import ens
         a, m = config.for_model(CFG, "aifsens"), config.for_model(CFG, "ifsens")
         self.assertEqual([c["id"] for c in m["site"]["charts"]], [c["id"] for c in a["site"]["charts"]])  # same cities
-        self.assertEqual(len(ens.steps(m, 0)), 85)
+        self.assertEqual(len(ens.steps(m, 0)), 75)
         self.assertEqual(ens.steps(m, 0)[47:50], [141, 144, 150])
         self.assertEqual(ens.steps(m, 6)[-1], 144)
         self.assertEqual(m["ens"]["files"], ["ef"])
-        self.assertEqual(len(ens.steps(a, 6)), 61)                    # AIFS-ENS 06/18Z still to +360 h
+        self.assertEqual(len(ens.steps(a, 6)), 51)                    # AIFS-ENS 06/18Z also to +300 h
 
 
 class WebpAndLive(unittest.TestCase):
@@ -635,7 +635,7 @@ class Hires(unittest.TestCase):
     def test_config(self):
         h = config.for_model(CFG, "ifs01")
         self.assertEqual([c["id"] for c in h["site"]["charts"]], [c["id"] for c in config.for_model(CFG, "ifs")["site"]["charts"]])
-        self.assertEqual((h["data"]["resolution"], h["data"]["max_step_main"], h["data"]["run_hours"]), ("0p1", 360, [0, 12]))
+        self.assertEqual((h["data"]["resolution"], h["data"]["max_step_main"], h["data"]["run_hours"]), ("0p1", 300, [0, 12]))
         self.assertEqual(CFG["hires"]["pairs"], {"ifs": "ifs01"})
         self.assertNotIn("ifs01", CFG["sounding"]["models"])             # the soundings stay 0.25 deg
         self.assertFalse(next(m for m in CFG["models"] if m["id"] == "ifs01")["enabled"])

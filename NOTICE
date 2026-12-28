@@ -57,6 +57,13 @@ NOAA data are in the public domain (17 U.S.C. 105); use does not imply endorseme
 Modifications: fields cropped, derived quantities computed, charts and graphs rendered. Not an official NOAA product.
 
 
+GDPS (Environment and Climate Change Canada)
+--------------------------------------------
+Charts and graphs labelled "GDPS" are derived from the Global Deterministic Prediction System, read from the MSC Datamart.
+Data Source: Environment and Climate Change Canada. Licence: https://eccc-msc.github.io/open-data/licence/readme_en/
+Modifications: fields cropped, derived quantities computed, charts and graphs rendered. Not an official ECCC product.
+
+
 KIM (Korea Meteorological Administration)
 -----------------------------------------
 Charts labelled "KIM global" / "KIM regional" are derived from the Korean Integrated Model (KIM) forecasts

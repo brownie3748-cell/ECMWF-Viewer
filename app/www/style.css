@@ -409,8 +409,8 @@ dialog.snd { max-width: 1040px; }
 
 /* 검증 tab (2026-12-22): model scores per city; everything of the map tabs is hidden meanwhile */
 body.verif .models, body.verif .tabs, body.verif .chips, body.verif .run-select, body.verif main > :not(#verif), body.verif .zoom-btns { display: none !important; }
-.vf { --ifs: #d32f2f; --aifs: #7b1fa2; --gfs: #c25700; --kimr: #1565c0; }
-:root[data-theme="dark"] .vf { --ifs: #ff7b72; --aifs: #c792ea; --gfs: #ffab40; --kimr: #64b5f6; }
+.vf { --ifs: #d32f2f; --aifs: #7b1fa2; --gfs: #c25700; --gdps: #00796b; --kimr: #1565c0; }
+:root[data-theme="dark"] .vf { --ifs: #ff7b72; --aifs: #c792ea; --gfs: #ffab40; --gdps: #4db6ac; --kimr: #64b5f6; }
 .vf[hidden] { display: none; }
 .vf-row { display: flex; gap: 5px; margin-bottom: 8px; }
 #vf-city { flex-wrap: wrap; }

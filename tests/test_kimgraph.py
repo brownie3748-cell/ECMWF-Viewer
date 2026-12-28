@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 from render import config, ens, kimgraph
+from render import store as store_mod
 
 CFG = config.load()
 
@@ -64,6 +65,24 @@ class KimGraph(unittest.TestCase):
             r = ens.render_det(CFG, run, only_sfc, "KIM local", "credit", None, pathlib.Path(t))
             self.assertEqual(r["geom"]["plume_seoul"]["keys"], ["t2m"])
             self.assertEqual(r["geom"]["rain_seoul"]["keys"], ["pr6"])
+
+    def test_graphs_from_map_run(self):
+        """GDPS: the city values in the map run's meta.json become graphs, once."""
+        mc = CFG["kimgraph"]["gdps"]
+        self.assertTrue(kimgraph.from_maps(config.for_model(CFG, "gdps")))
+        self.assertFalse(kimgraph.from_maps(config.for_model(CFG, "gfs")))
+        row = {"z500": 5600.0, "t850": -5.0, "t925": 273.0, "q850": 0.003, "q925": 0.003, "t2m": 3.0, "tp": 1.0}
+        with tempfile.TemporaryDirectory() as t:
+            st = store_mod.open_store(CFG, f"local:{t}")
+            man = {"models": [{"id": "gdps", "runs": [{"run": "2026122800"}]}]}
+            st.put_bytes("index.json", json.dumps(man).encode(), "no-cache")
+            meta = {"gs": {str(s): {"seoul": row} for s in range(0, 25, 3)}}
+            st.put_bytes("gdps/2026122800/meta.json", json.dumps(meta).encode(), "no-cache")
+            have = {"id": "gdps", "label": "GDPS", "runs": []}
+            self.assertTrue(kimgraph._from_maps(CFG, st, "gdps", mc, have, {}, []))
+            self.assertEqual(sorted(have["runs"][0]["charts"]), ["plume_seoul", "rain_seoul"])
+            self.assertEqual(have["runs"][0]["end_step"], 24)
+            self.assertFalse(kimgraph._from_maps(CFG, st, "gdps", mc, have, {}, []))
 
 
 if __name__ == "__main__":

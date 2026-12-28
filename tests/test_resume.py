@@ -168,7 +168,7 @@ class Hook(unittest.TestCase):
             self.assertEqual(runs["ifs"]["2026112200"]["steps"], [0])
             h.close(finished=False)                      # a stopped job leaves both steps published
             e = runs["ifs"]["2026112200"]
-            self.assertEqual((e["steps"], e["partial"], e["final_step"]), ([0, 3], True, 360))
+            self.assertEqual((e["steps"], e["partial"], e["final_step"]), ([0, 3], True, 300))
             self.assertEqual(json.loads((t / "bucket/ifs/2026112200/partial.json").read_text())["rv"], 5)
             self.assertIn("ifs/2026112200/msl_003.png", sizes)
             todo, remove = _poll_plan(CFG, runs, {"ifs": [RUN]}, {"ifs": 5}, ["ifs"])

@@ -18,7 +18,7 @@ import time
 import numpy as np
 
 from . import config as config_mod
-from . import derive, encode, fetch, grib, plot, sounding, verify
+from . import derive, encode, fetch, grib, kimgraph, plot, sounding, verify
 
 log = logging.getLogger(__name__)
 
@@ -217,6 +217,12 @@ def render_step(run_s: str, step: int, grib_path: str, tp_prev_path: str | None,
             pt = verify.point_values(cfg, F)
         except Exception as e:  # noqa: BLE001           # the 검증 values never fail the step
             log.warning("%s %s +%d: no 검증 values (%r)", cfg["model_id"], run_s, step, e)
+    gs = None
+    if kimgraph.from_maps(cfg):
+        try:
+            gs = kimgraph.point_series(cfg, F)
+        except Exception as e:  # noqa: BLE001           # the graph values never fail the step
+            log.warning("%s %s +%d: no graph values (%r)", cfg["model_id"], run_s, step, e)
     if bundle:
         (out / encode.bundle_name(step)).write_bytes(encode.pack(bundle))
     plot.plt.close("all")
@@ -225,7 +231,7 @@ def render_step(run_s: str, step: int, grib_path: str, tp_prev_path: str | None,
             pathlib.Path(p).unlink(missing_ok=True)
     wpsh = [round(res["H"]), round(res["line_gpm"])] if res.get("drawn") else None
     return {"step": step, "seconds": time.monotonic() - t0, "bytes": sum(sizes.values()) + snd,
-            "images": len(sizes), "wpsh": wpsh, "charts": sorted(sizes), "snd": snd, "snd_in_bundle": snd_in_bundle, "cmp": cmp_done, "pt": pt,
+            "images": len(sizes), "wpsh": wpsh, "charts": sorted(sizes), "snd": snd, "snd_in_bundle": snd_in_bundle, "cmp": cmp_done, "pt": pt, "gs": gs,
             "bundle": bundle is not None}
 
 
@@ -252,6 +258,9 @@ def run_summary(cfg: dict, run: dt.datetime, results: list[dict]) -> dict:
     pt = {str(r["step"]): r["pt"] for r in results if r.get("pt")}
     if pt:
         out["pt"] = pt                      # 검증 tab: city values (render/verify.py); meta.json only, not in the manifest
+    gs = {str(r["step"]): r["gs"] for r in results if r.get("gs")}
+    if gs:
+        out["gs"] = gs                      # 그래프 tab: city values (render/kimgraph.py); meta.json only
     cmp: dict[str, list[int]] = {}
     for r in results:
         for w in r.get("cmp") or []:
@@ -352,6 +361,20 @@ def render_run(cfg: dict, sources, run: dt.datetime, site: pathlib.Path, work: p
                             if allow == 0 or type(e).__name__ == "QuotaError":
                                 raise
                             log.warning("%s %s +%d: no precipitation window (%s)", model, run_s, step, str(e)[:160])
+                    # 강수 비교: a window shorter than the step's own (KIM 1 h map at a 3 h step) needs one more hour
+                    for w in compare_windows(cfg):
+                        if w >= fetch.tp_window(step, cfg) or step > cfg["compare"]["max_step"] or step - w in steps:
+                            continue
+                        try:
+                            rp = sources.fetch_step(run, step - w, gdir, tp_only=True)
+                            dl_seconds += rp["seconds"]
+                            box = compare_box(cfg, grib.read(rp["path"], cfg["data"]["read_region"]))
+                            save_tp(gdir / "tp", step - w, box[2])
+                            pathlib.Path(rp["path"]).unlink()
+                        except RuntimeError as e:                  # only that map is lost
+                            if type(e).__name__ == "QuotaError":
+                                raise
+                            log.warning("%s %s +%d: no %d h 강수 비교 window (%s)", model, run_s, step, w, str(e)[:160])
                     futures.append(pool.submit(render_step, run_s, step, r["path"], tp_prev, str(rdir)))
                     # keep at most 2 x workers steps of GRIB on disk
                     while sum(not f.done() for f in futures) > 2 * cfg["site"]["workers"]:

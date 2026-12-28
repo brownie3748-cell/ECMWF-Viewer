@@ -123,11 +123,14 @@ class Sources:
 
 def make_sources(cfg: dict):
     """Sources for an ECMWF model, kim.KimSource for a KMA model (data.source = "kma"), gfs.GfsSource for GFS
-    (data.source = "gfs"), ens.EnsSource for the AIFS-ENS plume (data.source = "ens")."""
-    from . import ens, gefs, gfs, kim
+    (data.source = "gfs"), gdps.GdpsSource for GDPS
+    (data.source = "gdps"), ens.EnsSource for the AIFS-ENS plume (data.source = "ens")."""
+    from . import ens, gdps, gefs, gfs, kim
 
     if ens.is_ens(cfg):
         return gefs.GefsSource(cfg) if cfg["ens"].get("provider") == "gefs" else ens.EnsSource(cfg)
     if gfs.is_gfs(cfg):
         return gfs.GfsSource(cfg)
+    if gdps.is_gdps(cfg):
+        return gdps.GdpsSource(cfg)
     return kim.KimSource(cfg) if kim.is_kma(cfg) else Sources(cfg)
