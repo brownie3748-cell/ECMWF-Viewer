@@ -170,6 +170,39 @@ class App(unittest.TestCase):
         self.page.evaluate("on_backButton()")
         self.assertTrue(self.page.evaluate("window.exited"))
 
+    def test_short_slice_eviction_and_double_tap_zoom(self):
+        self.open()
+        ok = self.page.evaluate("""() => {
+            if (isPng(new Uint8Array([1, 2])) || isWebp(new Uint8Array([1, 2]))) return false;
+            for (let i = 0; i < BND_KEEP; i++) {
+              const k = 'bnd:test/' + i + '#msl';
+              loaded.add(k);
+              bndBlob.set(k, Promise.resolve('blob:fake-' + i));
+            }
+            const cur = url(run().run, state.chart, state.step);
+            bndBlob.delete(cur);
+            bndSrc(cur);
+            return !loaded.has('bnd:test/0#msl') && bndBlob.size <= BND_KEEP;
+        }""")
+        self.assertTrue(ok)
+        box = self.page.locator("#viewer").bounding_box()
+        cx, cy = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+        self.page.mouse.click(cx, cy)
+        self.page.mouse.click(cx, cy)
+        self.page.wait_for_timeout(350)
+        self.assertIn("scale(2.5)", self.page.evaluate("$('zoom').style.transform"))
+        self.assertTrue(self.page.evaluate("$('toast').hidden"))
+        self.assertFalse(self.page.evaluate("$('snd-dlg').open"))
+
+    def test_compare_dialog_error_stays_in_dialog(self):
+        self.open()
+        old_step = self.page.evaluate("(currentValid() - parseRun(M().runs[0].run)) / 3600e3")
+        (self.root / f"site/ifs/{self.runs[0]}/b_{int(old_step):03d}.bin").write_bytes(b"short")
+        self.page.evaluate("() => { pf.queue = []; bndHead.clear(); bndBlob.clear(); loaded.clear(); openCompare(); state.cmp.idx = 0; cmpRender(); }")
+        self.page.wait_for_function("$('cmp-loading').textContent.includes('이미지를 불러오지 못했어요')")
+        self.assertFalse(self.page.evaluate("$('cmp-loading').hidden"))
+        self.assertEqual(self.page.inner_text("#status"), "")
+
 
 if __name__ == "__main__":
     unittest.main()

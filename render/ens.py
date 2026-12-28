@@ -150,12 +150,23 @@ def bilinear(values: np.ndarray, ni: int, nj: int, lat: float, lon: float, lat0:
 
 class EnsSource:
     """Completeness check and point extraction for AIFS-ENS (same run_complete interface as sources.Sources)."""
+    RANGE_GAP = 64 * 1024
+    RANGE_MAX = 16 * 1024 * 1024
 
     def __init__(self, cfg: dict):
+        import threading
+
         self.cfg = cfg
         self.e = cfg["ens"]
         self.order = self.e.get("source_order", ["google", "ecmwf"])
         self.session = requests.Session()
+        self._local = threading.local()
+
+    def _session(self) -> requests.Session:
+        s = getattr(self._local, "session", None)
+        if s is None:
+            s = self._local.session = requests.Session()
+        return s
 
     def url(self, source: str, run: dt.datetime, step: int, typ: str, ext: str) -> str:
         if typ == "det":                     # the deterministic forecast of the same run (ens.det_line)
@@ -167,11 +178,12 @@ class EnsSource:
     def run_complete(self, run: dt.datetime) -> str | None:
         if run.hour not in self.cfg["data"].get("run_hours", [0, 6, 12, 18]):
             return None
+        sess = self._session()
         for src in self.order:
             try:
-                r = self.session.head(self.url(src, run, steps(self.cfg, run.hour)[-1], self.e["files"][-1], "index"),
-                                      timeout=TIMEOUT,
-                                      allow_redirects=True)
+                r = sess.head(self.url(src, run, steps(self.cfg, run.hour)[-1], self.e["files"][-1], "index"),
+                              timeout=TIMEOUT,
+                              allow_redirects=True)
                 if r.status_code == 200:
                     return src
             except Exception as e:  # noqa: BLE001
@@ -191,46 +203,64 @@ class EnsSource:
                 return key, conv
         return None
 
+    @classmethod
+    def _coalesce_ranges(cls, items: list[tuple[int, int, object]]) -> list[tuple[int, int, list]]:
+        """Group sorted (offset, length, payload) entries into bounded byte spans [start, end_inclusive]."""
+        spans = []
+        for o, n, item in sorted(items, key=lambda x: x[0]):
+            end = o + n - 1
+            if spans and o - spans[-1][1] - 1 <= cls.RANGE_GAP and end - spans[-1][0] + 1 <= cls.RANGE_MAX:
+                spans[-1] = (spans[-1][0], max(spans[-1][1], end), spans[-1][2] + [(o, n, item)])
+            else:
+                spans.append((o, end, [(o, n, item)]))
+        return spans
+
     def point_step(self, run: dt.datetime, step: int) -> dict:
         """{point id: {field: {member: value (deg C)}}} for one step; member 0 = control."""
         last = None
         pts = self.e["points"]
+        sess = self._session()
         for src in self.order:
             try:
                 out: dict = {p["id"]: {k: {} for k in KEYS} for p in pts}
                 # AIFS-ENS: cf + pf files; IFS ENS: one "ef" file (no control at 0.25 deg) and, as member 0, the
                 # IFS 0.25 deg forecast of the same run (owner 2026-12-19, ens.det_line)
                 for typ in self.e["files"] + (["det"] if self.e.get("det_line") else []):
-                    idx = self.session.get(self.url(src, run, step, typ, "index"), timeout=TIMEOUT)
+                    idx = sess.get(self.url(src, run, step, typ, "index"), timeout=TIMEOUT)
                     idx.raise_for_status()
-                    msgs = [json.loads(x) for x in idx.text.splitlines() if x.strip()]
-                    for m in msgs:
-                        w = self._wanted(m)
-                        if w is None:
+                    wanted = []
+                    for line in idx.text.splitlines():
+                        if not line.strip():
                             continue
-                        key, conv = w
-                        o, n = m["_offset"], m["_length"]
-                        r = self.session.get(self.url(src, run, step, typ, "grib2"), timeout=TIMEOUT,
-                                             headers={"Range": f"bytes={o}-{o + n - 1}"})
-                        if r.status_code != 206 or len(r.content) != n:
-                            raise RuntimeError(f"range {r.status_code} {len(r.content)}/{n}")
-                        h = eccodes.codes_new_from_message(r.content)
-                        try:
-                            g = {k: eccodes.codes_get(h, k) for k in (
-                                "Ni", "Nj", "latitudeOfFirstGridPointInDegrees", "longitudeOfFirstGridPointInDegrees",
-                                "jDirectionIncrementInDegrees", "iDirectionIncrementInDegrees", "jScansPositively")}
-                            if g["jScansPositively"]:
-                                raise RuntimeError("unexpected S->N grid")
-                            units = eccodes.codes_get(h, "units")
-                            vals = eccodes.codes_get_values(h)
-                        finally:
-                            eccodes.codes_release(h)
-                        member = 0 if typ == "det" or m.get("type") == "cf" else int(m.get("number", 0))
-                        for pt in pts:
-                            out[pt["id"]][key][member] = conv(bilinear(
-                                vals, g["Ni"], g["Nj"], pt["lat"], pt["lon"], g["latitudeOfFirstGridPointInDegrees"],
-                                g["longitudeOfFirstGridPointInDegrees"], g["jDirectionIncrementInDegrees"],
-                                g["iDirectionIncrementInDegrees"]), units)
+                        m = json.loads(line)
+                        w = self._wanted(m)
+                        if w is not None:
+                            wanted.append((int(m["_offset"]), int(m["_length"]), (m, w[0], w[1])))
+                    grib_url = self.url(src, run, step, typ, "grib2")
+                    for start, end, group in self._coalesce_ranges(wanted):
+                        expect = end - start + 1
+                        r = sess.get(grib_url, timeout=TIMEOUT, headers={"Range": f"bytes={start}-{end}"})
+                        if r.status_code != 206 or len(r.content) != expect:
+                            raise RuntimeError(f"range {r.status_code} {len(r.content)}/{expect}")
+                        buf = memoryview(r.content)
+                        for o, n, (m, key, conv) in group:
+                            h = eccodes.codes_new_from_message(bytes(buf[o - start: o - start + n]))
+                            try:
+                                g = {k: eccodes.codes_get(h, k) for k in (
+                                    "Ni", "Nj", "latitudeOfFirstGridPointInDegrees", "longitudeOfFirstGridPointInDegrees",
+                                    "jDirectionIncrementInDegrees", "iDirectionIncrementInDegrees", "jScansPositively")}
+                                if g["jScansPositively"]:
+                                    raise RuntimeError("unexpected S->N grid")
+                                units = eccodes.codes_get(h, "units")
+                                vals = eccodes.codes_get_values(h)
+                            finally:
+                                eccodes.codes_release(h)
+                            member = 0 if typ == "det" or m.get("type") == "cf" else int(m.get("number", 0))
+                            for pt in pts:
+                                out[pt["id"]][key][member] = conv(bilinear(
+                                    vals, g["Ni"], g["Nj"], pt["lat"], pt["lon"], g["latitudeOfFirstGridPointInDegrees"],
+                                    g["longitudeOfFirstGridPointInDegrees"], g["jDirectionIncrementInDegrees"],
+                                    g["iDirectionIncrementInDegrees"]), units)
                 return out
             except Exception as e:  # noqa: BLE001
                 last = e

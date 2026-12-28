@@ -103,6 +103,21 @@ class File(unittest.TestCase):
             self.assertEqual(doc["obs"]["seoul"]["r"][i["2026122109"]], 30)
             self.assertIsNone(doc["obs"]["seoul"]["r"][i["2026122115"]])
 
+    def test_reuses_tcomp_obs_without_duplicate_calls(self):
+        now = dt.datetime(2026, 12, 21, 13, 20)
+        slots = [s for s in verify._slots(CFG, now) if s + dt.timedelta(minutes=CFG["tcomp"]["obs_delay_min"]) <= now]
+        ver = {"seoul": {f"{s:%Y%m%d%H}": [45, 600, 10185] for s in slots}}
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(tcomp, "fetch_hour", side_effect=AssertionError("should reuse tcomp/obs.json")):
+            st = store.open_store(CFG, f"local:{d}")
+            st.put_bytes("tcomp/obs.json", json.dumps({"v": ver, "r": {}}).encode(), "x")
+            verify.run(CFG, st, now)
+            doc = st.get_json("verify/index.json")
+            i = {t: k for k, t in enumerate(doc["times"])}
+            self.assertEqual(doc["obs"]["seoul"]["t"][i["2026122112"]], 45)
+            self.assertEqual(doc["obs"]["seoul"]["h"][i["2026122112"]], 600)
+            self.assertEqual(doc["obs"]["seoul"]["p"][i["2026122112"]], 10185)
+
 
 if __name__ == "__main__":
     unittest.main()

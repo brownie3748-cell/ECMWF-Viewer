@@ -104,6 +104,15 @@ def run(cfg: dict, st, now_kst: dt.datetime | None = None) -> list[str]:
     t_old = old.get("times", [])
     empty = lambda: {p["id"]: {v: [None] * len(keys) for v in (*VARS, RAIN)} for p in pts}  # noqa: E731
     obs = _fill(empty(), _regrid(old.get("obs", {}), t_old, keys))
+    tc_obs = st.get_json(cfg["tcomp"]["prefix"] + "obs.json") or {}
+    tc_ver = tc_obs.get("v", {})
+    for p in pts:
+        for k, row in tc_ver.get(p["id"], {}).items():
+            i = at.get(k)
+            if i is not None and isinstance(row, list):
+                for v, x in zip(VARS, row):
+                    if obs[p["id"]][v][i] is None:
+                        obs[p["id"]][v][i] = x
     # observations: one API Hub call per missing valid time (all stations in one reply), newest first
     session, calls, t0 = requests.Session(), 0, time.monotonic()
     for s in reversed(slots):
@@ -117,7 +126,7 @@ def run(cfg: dict, st, now_kst: dt.datetime | None = None) -> list[str]:
         for p in pts:
             for v, x in zip(VARS, (rows or {}).get(p["stn"], [None] * 3)):
                 obs[p["id"]][v][i] = x
-    hourly = (st.get_json(cfg["tcomp"]["prefix"] + "obs.json") or {}).get("r", {})
+    hourly = tc_obs.get("r", {})
     for i, s in enumerate(slots):
         for p in pts:
             if obs[p["id"]][RAIN][i] is None:

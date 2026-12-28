@@ -252,6 +252,23 @@ class NoKimRerender(unittest.TestCase):
         self.assertIn((c, "ifs"), todo)
         self.assertNotIn((c, "kimr"), todo)
 
+    def test_resumed_kim_budget_counts_only_remaining_steps(self):
+        from render import fetch
+        from render.__main__ import _remaining_kim_cost
+        rv = KIMR["site"]["render_version"]
+        all_main = fetch.published_steps(RUN.hour, KIMR)
+        all_hourly = fetch.hourly_steps(RUN.hour, KIMR)
+        full_calls, _ = _remaining_kim_cost(KIMR, RUN, {}, rv)
+        done = {str(s): {} for s in all_main[:-1] + all_hourly[:-2]}
+        rem_calls, rem_bytes = _remaining_kim_cost(KIMR, RUN, {"rv": rv, "done": done}, rv)
+        self.assertLess(rem_calls, full_calls)
+        self.assertEqual(rem_calls, kim.run_cost(KIMR, 1, 2)[0])
+        src = kim.KimSource(KIMR)
+        src.usage = {"day": kim.kst_day(), "calls": KIMR["kma_quota"]["max_calls_per_day"] - rem_calls - 5, "bytes": 0}
+        with self.assertRaises(kim.QuotaError):
+            src.check_budget(full_calls, rem_bytes)
+        src.check_budget(rem_calls, rem_bytes)  # fits remaining quota
+
 
 if __name__ == "__main__":
     unittest.main()

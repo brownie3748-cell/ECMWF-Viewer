@@ -229,8 +229,8 @@ def _load_doy(local: str, key_tmpl: str, doy: int) -> dict | None:
         path = pathlib.Path(local) / key_tmpl.format(doy=doy).rsplit("/", 1)[-1]
         if not path.exists():
             return None
-        z = np.load(path)
-        _GRID_CACHE[k] = {n: z[n] for n in z.files}
+        with np.load(path) as z:
+            _GRID_CACHE[k] = {n: z[n] for n in z.files}
     return _GRID_CACHE[k]
 
 
@@ -265,11 +265,23 @@ def regrid(g: dict, key: str, lat: np.ndarray, lon: np.ndarray) -> np.ndarray:
     return f(np.stack([la.ravel(), lo.ravel()], axis=-1)).reshape(la.shape).astype(np.float32)
 
 
+_OROG_RAW: dict | None = None
+_OROG_CACHE: dict = {}
+
+
 def orography(lat: np.ndarray, lon: np.ndarray) -> np.ndarray:
     """ERA5 surface height (m) on a model's lat / lon axes, from render/era5_orog.npz (0.25 deg around Korea; WeatherBench2
     geopotential_at_surface / 9.80665). NaN outside it."""
-    d = np.load(pathlib.Path(__file__).with_name("era5_orog.npz"))
-    return regrid({"lat": d["lat"], "lon": d["lon"], "z": d["z"].astype(np.float32)}, "z", lat, lon)
+    global _OROG_RAW
+    if _OROG_RAW is None:
+        with np.load(pathlib.Path(__file__).with_name("era5_orog.npz")) as d:
+            _OROG_RAW = {"lat": d["lat"], "lon": d["lon"], "z": d["z"].astype(np.float32)}
+    key = (lat.shape, float(lat[0]), float(lat[-1]), lon.shape, float(lon[0]), float(lon[-1]))
+    if key not in _OROG_CACHE:
+        if len(_OROG_CACHE) >= 8:
+            _OROG_CACHE.clear()
+        _OROG_CACHE[key] = regrid(_OROG_RAW, "z", lat, lon)
+    return _OROG_CACHE[key].copy()
 
 
 # ------------------------------------------------------------------ used while drawing (render/ens.py)

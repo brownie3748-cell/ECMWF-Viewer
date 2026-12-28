@@ -171,6 +171,7 @@ def render_step(run_s: str, step: int, grib_path: str, tp_prev_path: str | None,
             try:                         # a 편차 map never fails the run (KIM: a lost run costs ~1.9 GB of quota)
                 save(cid, jobs[cid]())
             except Exception as e:  # noqa: BLE001
+                plot.plt.close("all")
                 log.warning("%s %s +%d %s: skipped (%r)", cfg["model_id"], run_s, step, cid, e)
     z = None if hourly_only else cfg["site"].get("zoom")
     if z:                                               # Korea zoom: same charts on the zoom map, prefixed ids
@@ -181,8 +182,10 @@ def render_step(run_s: str, step: int, grib_path: str, tp_prev_path: str | None,
     res = {}
     if not hourly_only:
         fr, res = plot.overlay_wpsh(cfg, F, run, step)     # also gives H / H-50 for the manifest
-    if "wpsh500" in want:
-        save("wpsh500", fr)
+        if "wpsh500" in want:
+            save("wpsh500", fr)
+        else:
+            plot.plt.close(fr.fig)
     if "wpsh500_wide" in want:
         save("wpsh500_wide", plot.overlay_wpsh(cfg, F, run, step, "wide")[0])
     cmp_done = []
@@ -194,6 +197,7 @@ def render_step(run_s: str, step: int, grib_path: str, tp_prev_path: str | None,
         if tp is not None and bundle is not None and cfg["data"].get("source") == "kma":
             bundle["tp"] = pack_tp(tp)                    # a resumed run draws the next steps' maps from it
     except Exception as e:  # noqa: BLE001
+        plot.plt.close("all")
         log.warning("%s %s +%d: 강수 비교 map skipped (%r)", cfg["model_id"], run_s, step, e)
     snd, snd_in_bundle = 0, False
     if sounding.enabled(cfg) and not hourly_only:         # profiles of the Korea box for the app's click-a-point skew-T
@@ -215,6 +219,7 @@ def render_step(run_s: str, step: int, grib_path: str, tp_prev_path: str | None,
             log.warning("%s %s +%d: no 검증 values (%r)", cfg["model_id"], run_s, step, e)
     if bundle:
         (out / encode.bundle_name(step)).write_bytes(encode.pack(bundle))
+    plot.plt.close("all")
     for p in (grib_path, tp_prev_path):
         if p:
             pathlib.Path(p).unlink(missing_ok=True)

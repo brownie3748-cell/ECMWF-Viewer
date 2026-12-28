@@ -98,28 +98,46 @@ def place_regular(g: dict, lat: np.ndarray, lon: np.ndarray) -> np.ndarray:
     return out
 
 
+_LAMBERT_CACHE: dict = {}
+_LAMBERT_LOCK = threading.Lock()
+_REQUESTS_GET = requests.get
+
+
 def lambert_to_regular(g: dict, lat: np.ndarray, lon: np.ndarray, check_tol_m: float = 500.0) -> np.ndarray:
     """Bilinear interpolation of a Lambert-conformal field onto the regular lat/lon target grid."""
     import pyproj
     from scipy import ndimage
 
-    proj = pyproj.Proj(proj="lcc", lat_1=g["Latin1InDegrees"], lat_2=g["Latin2InDegrees"],
-                       lat_0=g.get("LaDInDegrees", g["Latin1InDegrees"]), lon_0=g["LoVInDegrees"],
-                       R=g.get("radius", 6371229.0))
-    x, y = proj(g["lons"], g["lats"])
-    nj, ni = x.shape
-    # grid origin and spacing from the GRIB's own point coordinates (robust to scanning-mode conventions)
-    dx = (x[:, -1] - x[:, 0]).mean() / (ni - 1)
-    dy = (y[-1, :] - y[0, :]).mean() / (nj - 1)
-    x0, y0 = x[:, 0].mean(), y[0, :].mean()
-    ii, jj = np.meshgrid(np.arange(ni), np.arange(nj))
-    err = np.hypot(x0 + ii * dx - x, y0 + jj * dy - y).max()
-    if err > check_tol_m:
-        raise ValueError(f"Lambert grid does not fit a regular x/y lattice (max error {err:.0f} m)")
-    LON, LAT = np.meshgrid(lon, lat)
-    tx, ty = proj(LON, LAT)
-    fi, fj = (tx - x0) / dx, (ty - y0) / dy
     v = g["values"]
+    sig = (v.shape, g["Latin1InDegrees"], g["Latin2InDegrees"], g.get("LaDInDegrees", g["Latin1InDegrees"]),
+           g["LoVInDegrees"], g.get("radius", 6371229.0),
+           round(float(g["lats"][0, 0]), 5), round(float(g["lats"][-1, -1]), 5),
+           round(float(g["lons"][0, 0]), 5), round(float(g["lons"][-1, -1]), 5),
+           lat.shape, float(lat[0]), float(lat[-1]), lon.shape, float(lon[0]), float(lon[-1]), check_tol_m)
+    with _LAMBERT_LOCK:
+        coords = _LAMBERT_CACHE.get(sig)
+    if coords is None:
+        proj = pyproj.Proj(proj="lcc", lat_1=g["Latin1InDegrees"], lat_2=g["Latin2InDegrees"],
+                           lat_0=g.get("LaDInDegrees", g["Latin1InDegrees"]), lon_0=g["LoVInDegrees"],
+                           R=g.get("radius", 6371229.0))
+        x, y = proj(g["lons"], g["lats"])
+        nj, ni = x.shape
+        # grid origin and spacing from the GRIB's own point coordinates (robust to scanning-mode conventions)
+        dx = (x[:, -1] - x[:, 0]).mean() / (ni - 1)
+        dy = (y[-1, :] - y[0, :]).mean() / (nj - 1)
+        x0, y0 = x[:, 0].mean(), y[0, :].mean()
+        ii, jj = np.meshgrid(np.arange(ni), np.arange(nj))
+        err = np.hypot(x0 + ii * dx - x, y0 + jj * dy - y).max()
+        if err > check_tol_m:
+            raise ValueError(f"Lambert grid does not fit a regular x/y lattice (max error {err:.0f} m)")
+        LON, LAT = np.meshgrid(lon, lat)
+        tx, ty = proj(LON, LAT)
+        coords = ((tx - x0) / dx, (ty - y0) / dy)
+        with _LAMBERT_LOCK:
+            if len(_LAMBERT_CACHE) >= 8:
+                _LAMBERT_CACHE.clear()
+            _LAMBERT_CACHE[sig] = coords
+    fi, fj = coords
     out = ndimage.map_coordinates(np.nan_to_num(v, nan=0.0), [fj, fi], order=1, mode="constant", cval=np.nan)
     bad = ndimage.map_coordinates(np.isnan(v).astype(float), [fj, fi], order=1, mode="constant", cval=1.0) > 0
     out[bad] = np.nan
@@ -144,9 +162,16 @@ class KimSource:
         self.lat, self.lon = target_grid(cfg)
         self.usage = usage if usage is not None else new_usage()
         self.lock = threading.Lock()
+        self._local = threading.local()
         self._tp: dict = {}                       # (run, step) -> tp array, so tp windows need no extra request
         self.stats: dict = {}
         self.req_log: list = []                   # (seconds, HTTP status or exception name) per attempt
+
+    def _session(self) -> requests.Session:
+        s = getattr(self._local, "session", None)
+        if s is None:
+            s = self._local.session = requests.Session()
+        return s
 
     # -------------------------------------------------------------------- requests
     def _url(self, run: dt.datetime, step: int, data: str, var: str, level: int | None, box) -> str:
@@ -166,12 +191,13 @@ class KimSource:
 
     def check_budget(self, calls: int, nbytes: float) -> None:
         q = self.cfg["kma_quota"]
-        roll_usage(self.usage)
-        oc, ob = self.usage.get("other_calls", 0), self.usage.get("other_bytes", 0)    # the 강수 비교 forecast grids (forecast.yml)
-        if self.usage["calls"] + oc + calls > q["max_calls_per_day"] or \
-                self.usage["bytes"] + ob + nbytes > q["max_bytes_per_day"]:
-            raise QuotaError(f"KMA API Hub daily budget: used {self.usage['calls']} calls / "
-                             f"{self.usage['bytes'] / 1e9:.2f} GB, next needs about {calls} calls / "
+        with self.lock:
+            roll_usage(self.usage)
+            used_c, used_b = self.usage["calls"], self.usage["bytes"]
+            oc, ob = self.usage.get("other_calls", 0), self.usage.get("other_bytes", 0)    # the 강수 비교 forecast grids (forecast.yml)
+        if used_c + oc + calls > q["max_calls_per_day"] or used_b + ob + nbytes > q["max_bytes_per_day"]:
+            raise QuotaError(f"KMA API Hub daily budget: used {used_c} calls / "
+                             f"{used_b / 1e9:.2f} GB, next needs about {calls} calls / "
                              f"{nbytes / 1e9:.2f} GB (limits {q['max_calls_per_day']} / {q['max_bytes_per_day'] / 1e9:.1f} GB)")
 
     def _get(self, url: str) -> bytes:
@@ -184,7 +210,8 @@ class KimSource:
                 # own daily limit, checked before every request (the key is shared with other apps): retries can take
                 # a run past its estimate. The steps rendered so far are kept (partial.json) and the run resumes later.
                 self.check_budget(1, self.k["est_bytes_per_field"])
-                r = requests.get(url + "&authKey=" + self.key, timeout=self.k.get("timeout_s", TIMEOUT))
+                get = self._session().get if requests.get is _REQUESTS_GET else requests.get
+                r = get(url + "&authKey=" + self.key, timeout=self.k.get("timeout_s", TIMEOUT))
                 self._charge(1, len(r.content))
                 self._log(time.monotonic() - t0, r.status_code)
                 if r.status_code == 200 and r.content[:4] == b"GRIB":
@@ -196,7 +223,8 @@ class KimSource:
             except QuotaError:
                 raise
             except Exception as e:  # noqa: BLE001
-                last = e
+                msg = str(e).replace(self.key, "***") if self.key else str(e)
+                last = RuntimeError(f"{type(e).__name__}: {msg}") if self.key and self.key in repr(e) else e
                 self._log(time.monotonic() - t0, type(e).__name__)
                 # count the call; its bytes are unknown (the hub showed 1.9 GB when we had counted 2.89 GB with
                 # every timeout charged in full, 2026-11-17), so none are charged
